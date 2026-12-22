@@ -86,7 +86,7 @@ RAMP_H = 2.47                      # 车顶高度（2.5 的箱体贴坡后约 2.
 RAMP_HALF = 0.82                   # 坡道半宽
 TRAIN_ROOF = 2.47                  # 可通行列车的车顶高度
 BOARDING_SPACING = 260.0           # 两组登车设施的间距
-RAIL_TRAIN_X = -4.00               # 外侧轨道中心线（整体在路面边界内）
+RAIL_TRAIN_X = -3.95               # 外侧轨道中心线（整体在路面边界内）
 RAIL_TRAIN_SPEED = 17.0            # 迎面列车的速度（沿里程负方向）
 PICKUP_CHANCE = 0.24               # 每组障碍附带道具的概率
 MAGNET_RANGE = 17.0                # 磁铁吸附距离
@@ -1007,10 +1007,12 @@ class Game:
                        2.06, 2.5, sz, random.choice(TRAIN_COLORS))
         car.walkable = True
         self.obstacles.append(car)
-        self.ramps.append(Ramp(lane, s))
+        # 车顶贴坡后的实际高度：2.5 * cos(坡角)
+        roof_h = 2.5 * math.cos(math.atan(track_slope(near)))
+        self.ramps.append(Ramp(lane, s, RAMP_LEN, roof_h))
         for i in range(6):
             u = i / 5.0
-            self.coin_list.append(Coin(LANES[lane], RAMP_H * u + 0.95, s + u * RAMP_LEN))
+            self.coin_list.append(Coin(LANES[lane], roof_h * u + 0.95, s + u * RAMP_LEN))
         for z in range(int(sz / 2.0)):
             self.coin_list.append(Coin(LANES[lane], TRAIN_ROOF + 0.95, near + 1.2 + z * 2.0))
 
@@ -1021,7 +1023,7 @@ class Game:
         sz = random.uniform(12.0, 17.0)
         front_s = self.travel + 108.0        # 从雾里出现，车头朝向玩家
         car = Obstacle("train", RAIL_TRAIN_X, 0.12, front_s + sz * 0.5,
-                       1.00, 2.5, sz, random.choice(TRAIN_COLORS))
+                       0.95, 2.5, sz, random.choice(TRAIN_COLORS))
         car.moving = True
         car.rail = True
         car.move_speed = RAIL_TRAIN_SPEED + random.uniform(-2.0, 2.0)
@@ -1459,14 +1461,14 @@ class Game:
 
     # --- 外侧轨道：给持续行驶的列车一条明确的路线 ---
     def _draw_rails(self, r):
-        for dx in (-0.42, 0.42):
+        for dx in (-0.40, 0.40):
             x = RAIL_TRAIN_X + dx
             seg = 12.0
             off = (self.travel - 14.0) % seg
             z0 = -14.0 - off
-            for i in range(12):
+            for i in range(14):
                 z = z0 + i * seg
-                if z > 120.0:
+                if z > 140.0:
                     break
                 a = track_y(self.travel + z) + 0.05
                 b = track_y(self.travel + z + seg) + 0.05
@@ -1487,22 +1489,29 @@ class Game:
             run = rp.length - 1.0
             for i in range(n):
                 a0 = i * run / n
-                a1 = min((i + 1) * run / n, rp.length)
+                a1 = rp.length if i == n - 1 else (i + 1) * run / n
                 u0, u1 = a0 / run, min(1.0, a1 / run)
                 za, zb = z0 + a0, z0 + a1
-                ya = track_y(rp.s0 + a0) + rp.height * u0
-                yb = track_y(rp.s0 + a1) + rp.height * u1
-                col = (86, 104, 138) if i % 2 == 0 else (72, 88, 120)
+                ga = track_y(rp.s0 + a0)
+                gb = track_y(rp.s0 + a1)
+                ya, yb = ga + rp.height * u0, gb + rp.height * u1
+                # 顶面：整块实心铺满，交替色带表示方向
+                col = (118, 136, 170) if i % 2 == 0 else (104, 122, 156)
                 r.quad(((x0, ya, za), (x1, ya, za), (x1, yb, zb), (x0, yb, zb)),
-                       col, (0.0, 1.0, 0.0), bias=1.60, cull=False)
-                # 两侧挡边：远处不足一像素就不画
-                if za > 42.0:
-                    continue
-                for sx in (x0 + 0.06, x1 - 0.06):
-                    r.quad(((sx - 0.06, ya + 0.06, za), (sx + 0.06, ya + 0.06, za),
-                            (sx + 0.06, yb + 0.06, zb), (sx - 0.06, yb + 0.06, zb)),
-                           (184, 198, 224), (0.0, 1.0, 0.0), bias=1.55,
+                       col, (0.0, 1.0, 0.0), bias=1.60, lit=False, cull=False)
+                # 两侧立面：从地面填到坡面，坡道才有厚度而不是几根线
+                for sx, nx in ((x0, -1.0), (x1, 1.0)):
+                    r.quad(((sx, ga + 0.01, za), (sx, gb + 0.01, zb),
+                            (sx, yb, zb), (sx, ya, za)),
+                           (62, 74, 102), (nx, 0.0, 0.0), bias=1.58,
                            lit=False, cull=False)
+                # 近端亮边只在近处画，远处不足一像素
+                if za < 42.0:
+                    for sx in (x0 + 0.05, x1 - 0.05):
+                        r.quad(((sx - 0.05, ya + 0.03, za), (sx + 0.05, ya + 0.03, za),
+                                (sx + 0.05, yb + 0.03, zb), (sx - 0.05, yb + 0.03, zb)),
+                               (188, 208, 236), (0.0, 1.0, 0.0), bias=1.55,
+                               lit=False, cull=False)
             # 坡顶的入口标线
             y = track_y(rp.s0 + rp.length) + rp.height
             z = z0 + rp.length
@@ -1703,7 +1712,7 @@ class Game:
         for ob in self.obstacles:
             z = ob.s - tz
             hz = ob.sz * 0.5
-            if z + hz < -12.0 or z - hz > 124.0:
+            if z + hz < -12.0 or z - hz > 140.0:
                 continue
 
             # 沿坡面俯仰：两端各采样一次地形高度，整个箱体贴着坡走，
