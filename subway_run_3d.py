@@ -86,7 +86,7 @@ RAMP_H = 2.47                      # 车顶高度（2.5 的箱体贴坡后约 2.
 RAMP_HALF = 0.82                   # 坡道半宽
 TRAIN_ROOF = 2.47                  # 可通行列车的车顶高度
 BOARDING_SPACING = 260.0           # 两组登车设施的间距
-RAIL_TRAIN_X = -3.95               # 外侧轨道中心线（整体在路面边界内）
+RAIL_TRAIN_X = -3.90               # 外侧轨道中心线（整体在路面边界内）
 RAIL_TRAIN_SPEED = 17.0            # 迎面列车的速度（沿里程负方向）
 PICKUP_CHANCE = 0.24               # 每组障碍附带道具的概率
 MAGNET_RANGE = 17.0                # 磁铁吸附距离
@@ -976,6 +976,9 @@ class Game:
         self.spawn_pattern(76.0)
         self.next_spawn = SPAWN_Z + random.uniform(28.0, 36.0)
         self.spawn_boarding(108.0)
+        # 关键：开局这组已经占用了 108~140 米，下一次生成必须推到那之后，
+        # 否则 scroll 第一帧又会生成一组并把这组后面的列车清掉。
+        self.next_boarding = 108.0 + BOARDING_SPACING
 
     def surface_y(self, s, x, current_y=0.0):
         """脚下相对跑道的高度：坡道 > 车厢地板 > 地面。"""
@@ -1003,6 +1006,8 @@ class Game:
         # 清空这一整段，保证另外两条车道始终可通行
         self.obstacles = [o for o in self.obstacles
                           if not (o.s + o.sz * 0.5 > s - 6.0 and o.s - o.sz * 0.5 < far + 6.0)]
+        self.ramps = [rp for rp in self.ramps
+                      if not (rp.s0 + rp.length > s - 6.0 and rp.s0 < far + 6.0)]
         car = Obstacle("train", LANES[lane], 0.0, near + sz * 0.5,
                        2.06, 2.5, sz, random.choice(TRAIN_COLORS))
         car.walkable = True
@@ -1023,7 +1028,7 @@ class Game:
         sz = random.uniform(12.0, 17.0)
         front_s = self.travel + 108.0        # 从雾里出现，车头朝向玩家
         car = Obstacle("train", RAIL_TRAIN_X, 0.12, front_s + sz * 0.5,
-                       0.95, 2.5, sz, random.choice(TRAIN_COLORS))
+                       0.80, 2.5, sz, random.choice(TRAIN_COLORS))
         car.moving = True
         car.rail = True
         car.move_speed = RAIL_TRAIN_SPEED + random.uniform(-2.0, 2.0)
@@ -1461,7 +1466,7 @@ class Game:
 
     # --- 外侧轨道：给持续行驶的列车一条明确的路线 ---
     def _draw_rails(self, r):
-        for dx in (-0.40, 0.40):
+        for dx in (-0.33, 0.33):
             x = RAIL_TRAIN_X + dx
             seg = 12.0
             off = (self.travel - 14.0) % seg
