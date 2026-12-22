@@ -1614,6 +1614,8 @@ class Game:
     def _draw_shadow(self, r):
         p = self.player
         s = 0.62 * max(0.40, 1.0 - p.y * 0.26)
+        if p.rolling > 0.0:
+            s *= 0.82
         self._soft_shadow(r, p.x, 0.1, s, s * 0.9)
 
     # --- 角色 ---
@@ -1622,13 +1624,19 @@ class Game:
         mdl = self.models.get("player")
         if mdl is not None:
             pitch = -math.atan(track_slope(self.travel)) * 0.85
-            bob = math.sin(p.phase) * 0.035 if p.y <= 0.01 else 0.0
-            # 模型没有骨骼，用整体摇摆 + 上下颠来代替跑步动作
-            sway = math.sin(p.phase * 0.5) * 0.08 if p.y <= 0.01 else 0.0
+            # 导入模型没有骨骼：站立时用颠簸+摇摆代替跑步；下滑时整体压到
+            # ROLL_H 并前倾，和碰撞盒高度一致，不会出现"站着滑过去"。
+            roll_t = clamp(p.rolling / (ROLL_TIME * 0.45), 0.0, 1.0)
+            moving = 1.0 - roll_t
+            bob = math.sin(p.phase) * 0.035 * moving if p.y <= 0.01 else 0.0
+            sway = math.sin(p.phase * 0.5) * 0.08 * moving if p.y <= 0.01 else 0.0
+            h = 1.90 + (ROLL_H - 1.90) * roll_t
+            d = 0.60 * (1.0 + 0.28 * roll_t)
             # yaw=π：模型按"正面朝 -Z"导出，而角色是背对相机的
             r.mesh(mdl, p.x + clamp(p.tilt * 0.35, -0.18, 0.18),
-                   track_y(self.travel) + p.y + bob, 0.0,
-                   0.86, 1.90, 0.60, yaw=math.pi + sway, pitch=pitch)
+                   track_y(self.travel) + p.y + bob - 0.03 * roll_t, 0.0,
+                   0.86 * (1.0 + 0.06 * roll_t), h, d,
+                   yaw=math.pi + sway, pitch=pitch + 0.42 * roll_t)
             return
         x = p.x
         # 站在地形上，并按坡度做整体俯仰（人随坡面倾斜，不会出现悬空的脚）
@@ -1922,6 +1930,15 @@ class Game:
             elif k in (pygame.K_DOWN, pygame.K_s):
                 self.player.roll()
                 self.sound.play("roll")
+                # 下滑扬尘：贴地、向两侧散开
+                p = self.player
+                for _ in range(6):
+                    self.particles.append([
+                        p.x + random.uniform(-0.3, 0.3), 0.06, -0.25,
+                        random.uniform(-2.2, 2.2), random.uniform(0.5, 1.6),
+                        random.uniform(-1.0, 1.0), random.uniform(0.22, 0.40),
+                        (140, 150, 170),
+                    ])
             elif k == pygame.K_p:
                 self.state = "paused"
         elif self.state == "paused":
