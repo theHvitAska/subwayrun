@@ -27,7 +27,7 @@
 
 道具：磁铁吸币 / 滑板免撞一次 / 双倍得分 / 喷气背包
 连击：每 8 枚金币提升一级倍率，最高 x6，与双倍道具相乘
-坡道：沿坡道跑上车顶，车顶安全；列车车头朝玩家迎面驶来
+坡道：沿坡道跑上车顶，车顶安全；对向列车只在三条车道上生成
 """
 
 import json
@@ -86,8 +86,7 @@ RAMP_H = 2.47                      # 车顶高度（2.5 的箱体贴坡后约 2.
 RAMP_HALF = 0.82                   # 坡道半宽
 TRAIN_ROOF = 2.47                  # 可通行列车的车顶高度
 BOARDING_SPACING = 260.0           # 两组登车设施的间距
-RAIL_TRAIN_X = -3.90               # 外侧轨道中心线（整体在路面边界内）
-RAIL_TRAIN_SPEED = 17.0            # 迎面列车的速度（沿里程负方向）
+ONCOMING_SPEED = 17.0              # 迎面列车（主车道）的速度上限
 PICKUP_CHANCE = 0.24               # 每组障碍附带道具的概率
 MAGNET_RANGE = 17.0                # 磁铁吸附距离
 
@@ -746,7 +745,7 @@ class Obstacle:
     这样高度永远等于 track_y(s)，坡度怎么起伏都不会漂移。"""
 
     __slots__ = ("kind", "x", "y0", "s", "sx", "sy", "sz", "color",
-                 "walkable", "moving", "move_speed", "rail")
+                 "walkable", "moving", "move_speed")
 
     def __init__(self, kind, lane_x, y0, s, sx, sy, sz, color=(200, 80, 80)):
         self.kind = kind
@@ -760,7 +759,6 @@ class Obstacle:
         self.walkable = False       # 是否允许玩家从坡道进入车厢
         self.moving = False         # 是否迎面行驶（里程递减）
         self.move_speed = 0.0
-        self.rail = False           # 是否位于外侧轨道
 
 
 class Coin:
@@ -862,7 +860,9 @@ class Player:
     def jump(self):
         if self.y <= self.ground + 0.02:
             self.vy = JUMP_V
-            self.y = 0.02
+            # 关键：从坡道或车顶起跳时必须相对于支撑面抬升，
+            # 直接写 0.02 会让角色瞬移到地面并立刻撞进列车。
+            self.y = self.ground + 0.02
             self.rolling = 0.0
 
     def roll(self):
@@ -959,7 +959,6 @@ class Game:
         self.pickups = []
         self.ramps = []
         self.next_boarding = 110.0
-        self.next_rail = 6.0
         self.on_train = False
         self.power = {k: 0.0 for k in POWER_TIME}
         self.invuln = 0.0
@@ -976,6 +975,7 @@ class Game:
         self.spawn_pattern(76.0)
         self.next_spawn = SPAWN_Z + random.uniform(28.0, 36.0)
         self.spawn_boarding(108.0)
+        self._ensure_lane_open()
         # 关键：开局这组已经占用了 108~140 米，下一次生成必须推到那之后，
         # 否则 scroll 第一帧又会生成一组并把这组后面的列车清掉。
         self.next_boarding = 108.0 + BOARDING_SPACING
@@ -1021,18 +1021,34 @@ class Game:
         for z in range(int(sz / 2.0)):
             self.coin_list.append(Coin(LANES[lane], TRAIN_ROOF + 0.95, near + 1.2 + z * 2.0))
 
-    def _spawn_rail_train(self):
-        """外侧轨道的迎面来车：车头在近端(-z)，沿里程负方向朝玩家驶来。"""
-        if sum(1 for o in self.obstacles if o.moving) >= 3:
+    def _ensure_lane_open(self):
+        """任何里程切片上都至少留一条没有列车的车道。
+
+        矮栏和横杆可以跳/滚通过，所以不算封路；只有列车算不可通行。
+        登车用的静止列车也算占用一条车道，但它所在的坡道是可走的。
+        """
+        trains = [o for o in self.obstacles if o.kind == "train"]
+        if len(trains) < 3:
             return
-        sz = random.uniform(12.0, 17.0)
-        front_s = self.travel + 108.0        # 从雾里出现，车头朝向玩家
-        car = Obstacle("train", RAIL_TRAIN_X, 0.12, front_s + sz * 0.5,
-                       0.80, 2.5, sz, random.choice(TRAIN_COLORS))
-        car.moving = True
-        car.rail = True
-        car.move_speed = RAIL_TRAIN_SPEED + random.uniform(-2.0, 2.0)
-        self.obstacles.append(car)
+        s = self.travel - 6.0
+        while s <= self.travel + 140.0:
+            covering = []
+            blocked = set()
+            for ob in trains:
+                near, far = ob.s - ob.sz * 0.5, ob.s + ob.sz * 0.5
+                if near <= s <= far:
+                    for i, lx in enumerate(LANES):
+                        if abs(ob.x - lx) < 0.4:
+                            blocked.add(i)
+                            covering.append((ob, i))
+                            break
+            if len(blocked) >= 3:
+                # 优先删掉普通迎面列车中较远的一列，保留登车列车
+                victim = min(covering, key=lambda t: (t[0].walkable, -t[0].s))[0]
+                if victim in self.obstacles:
+                    self.obstacles.remove(victim)
+                trains = [o for o in trains if o is not victim]
+            s += 3.0
 
     @property
     def multiplier(self):
@@ -1059,7 +1075,7 @@ class Game:
                        random.uniform(7.0, 10.5), random.choice(TRAIN_COLORS))
         # 车头在近端(-z)，因此迎面行驶 = 里程递减
         car.moving = True
-        car.move_speed = random.uniform(2.0, 3.5)
+        car.move_speed = random.uniform(2.0, min(3.5, ONCOMING_SPEED))
         self.obstacles.append(car)
 
     def add_barrier(self, lane, s):
@@ -1150,20 +1166,17 @@ class Game:
         if self.ramps:
             self.ramps = [rp for rp in self.ramps if rp.s0 + rp.length > kill - 12.0]
 
-        self.next_rail -= d
-        if self.next_rail <= 0.0:
-            self._spawn_rail_train()
-            self.next_rail = random.uniform(70.0, 105.0)
         for ob in self.obstacles:
             if ob.moving:
                 ob.s -= ob.move_speed * dt     # 迎面：里程递减
+        self._ensure_lane_open()
 
         # 迎面列车会从远处漂进登车区；这些车道必须一直保持空旷
         if self.ramps:
             keep = []
             for ob in self.obstacles:
                 bad = False
-                if ob.moving and not ob.walkable and not ob.rail:
+                if ob.moving and not ob.walkable:
                     for rp in self.ramps:
                         if (abs(ob.x - rp.x) < 0.4 and
                                 ob.s + ob.sz * 0.5 > rp.s0 - 6.0 and
@@ -1437,7 +1450,6 @@ class Game:
         r.begin()
         self._draw_ground(r)
         self._draw_walls(r)
-        self._draw_rails(r)
         self._draw_ramps(r)
         self._draw_coins(r)
         self._draw_pickups(r)
@@ -1463,24 +1475,6 @@ class Game:
         y1 = track_y(self.travel + z1)
         return ((x, y0 + yb, z0), (x, y1 + yb, z1),
                 (x, y1 + yt, z1), (x, y0 + yt, z0))
-
-    # --- 外侧轨道：给持续行驶的列车一条明确的路线 ---
-    def _draw_rails(self, r):
-        for dx in (-0.33, 0.33):
-            x = RAIL_TRAIN_X + dx
-            seg = 12.0
-            off = (self.travel - 14.0) % seg
-            z0 = -14.0 - off
-            for i in range(14):
-                z = z0 + i * seg
-                if z > 140.0:
-                    break
-                a = track_y(self.travel + z) + 0.05
-                b = track_y(self.travel + z + seg) + 0.05
-                r.quad(((x - 0.07, a, z), (x + 0.07, a, z),
-                        (x + 0.07, b, z + seg), (x - 0.07, b, z + seg)),
-                       (92, 98, 112), (0.0, 1.0, 0.0), bias=1.45,
-                       lit=False, cull=False)
 
     # --- 登车坡道 ---
     def _draw_ramps(self, r):
@@ -1685,32 +1679,6 @@ class Game:
         r.quad((P(-hx, y1, -hz), P(hx, y1, -hz), P(hx, y1, hz), P(-hx, y1, hz)), roof, nt)
         r.quad((P(-hx, y0, -hz), P(hx, y0, -hz), P(hx, y0, hz), P(-hx, y0, hz)), (24, 28, 40), nbt)
 
-    # --- 外侧列车：远景只需要轮廓，10 个面片 ---
-    def _draw_rail_train(self, r, ob, base, z, pitch):
-        hx, hz = ob.sx * 0.5, ob.sz * 0.5
-        y0, y1 = ob.y0, ob.y0 + ob.sy
-        cp, sp = math.cos(pitch), math.sin(pitch)
-        col = ob.color
-        dark = (int(col[0] * 0.62), int(col[1] * 0.62), int(col[2] * 0.62))
-
-        def P(lx, ly, lz):
-            return (ob.x + lx, base + ly * cp - lz * sp, z + ly * sp + lz * cp)
-
-        for sx in (-1, 1):
-            x = sx * hx
-            nx = (sx, 0.0, 0.0)
-            for ya, yb, c in ((y0, 1.55, col), (1.55, 2.15, (34, 48, 74)),
-                              (2.15, y1, col)):
-                r.quad((P(x, ya, -hz), P(x, ya, hz), P(x, yb, hz), P(x, yb, -hz)), c, nx)
-        r.quad((P(-hx, y1, -hz), P(hx, y1, -hz), P(hx, y1, hz), P(-hx, y1, hz)),
-               (214, 220, 232), (0.0, cp, sp))
-        r.quad((P(-hx, y0, -hz), P(hx, y0, -hz), P(hx, 0.55, -hz), P(-hx, 0.55, -hz)),
-               dark, (0.0, sp, -cp))
-        r.quad((P(-hx, 0.55, -hz), P(-hx * 0.62, 0.55, -hz),
-                P(-hx * 0.62, 1.05, -hz), P(-hx, 1.05, -hz)), (250, 232, 170), (0.0, sp, -cp))
-        r.quad((P(hx * 0.62, 0.55, -hz), P(hx, 0.55, -hz),
-                P(hx, 1.05, -hz), P(hx * 0.62, 1.05, -hz)), (250, 232, 170), (0.0, sp, -cp))
-
     # --- 障碍物 ---
     def _draw_obstacles(self, r):
         tz = self.travel
@@ -1731,9 +1699,7 @@ class Game:
             self._soft_shadow(r, ob.x, z, ob.sx * 0.5 + 0.16, hz + 0.16)
 
             mdl = self.models.get(ob.kind)
-            if ob.rail:
-                self._draw_rail_train(r, ob, base, z, pitch)
-            elif mdl is not None:
+            if mdl is not None:
                 r.mesh(mdl, ob.x, base, z, ob.sx, ob.sy, ob.sz,
                        pitch=pitch, base_color=ob.color)
             elif ob.kind == "train":
