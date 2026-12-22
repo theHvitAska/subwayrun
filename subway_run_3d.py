@@ -27,7 +27,7 @@
 
 道具：磁铁吸币 / 滑板免撞一次 / 双倍得分 / 喷气背包
 连击：每 8 枚金币提升一级倍率，最高 x6，与双倍道具相乘
-坡道：沿坡道跑上车厢入口，车厢内安全；左侧外侧列车持续行驶
+坡道：沿坡道跑上车厢入口，车厢内安全；列车车头朝玩家迎面驶来
 """
 
 import json
@@ -87,7 +87,7 @@ RAMP_HALF = 0.82                   # 坡道半宽
 TRAIN_FLOOR = 0.55                 # 车厢入口地板（与坡顶等高）
 BOARDING_SPACING = 260.0           # 两组登车设施的间距
 RAIL_TRAIN_X = -4.15               # 外侧轨道中心线
-RAIL_TRAIN_SPEED = 26.0            # 外侧列车的世界速度
+RAIL_TRAIN_SPEED = 17.0            # 迎面列车的速度（沿里程负方向）
 PICKUP_CHANCE = 0.24               # 每组障碍附带道具的概率
 MAGNET_RANGE = 17.0                # 磁铁吸附距离
 
@@ -746,7 +746,7 @@ class Obstacle:
     这样高度永远等于 track_y(s)，坡度怎么起伏都不会漂移。"""
 
     __slots__ = ("kind", "x", "y0", "s", "sx", "sy", "sz", "color",
-                 "walkable", "moving", "move_speed")
+                 "walkable", "moving", "move_speed", "rail")
 
     def __init__(self, kind, lane_x, y0, s, sx, sy, sz, color=(200, 80, 80)):
         self.kind = kind
@@ -758,8 +758,9 @@ class Obstacle:
         self.sz = sz
         self.color = color
         self.walkable = False       # 是否允许玩家从坡道进入车厢
-        self.moving = False         # 是否沿里程持续前进
+        self.moving = False         # 是否迎面行驶（里程递减）
         self.move_speed = 0.0
+        self.rail = False           # 是否位于外侧轨道
 
 
 class Coin:
@@ -1012,13 +1013,16 @@ class Game:
             self.coin_list.append(Coin(LANES[lane], RAMP_H + 0.95, near + 1.2 + z * 2.0))
 
     def _spawn_rail_train(self):
+        """外侧轨道的迎面来车：车头在近端(-z)，沿里程负方向朝玩家驶来。"""
         if sum(1 for o in self.obstacles if o.moving) >= 3:
             return
         sz = random.uniform(12.0, 17.0)
-        car = Obstacle("train", RAIL_TRAIN_X, 0.12, self.travel - 18.0 + sz * 0.5,
+        front_s = self.travel + 108.0        # 从雾里出现，车头朝向玩家
+        car = Obstacle("train", RAIL_TRAIN_X, 0.12, front_s + sz * 0.5,
                        1.20, 2.5, sz, random.choice(TRAIN_COLORS))
         car.moving = True
-        car.move_speed = RAIL_TRAIN_SPEED + random.uniform(-3.0, 3.0)
+        car.rail = True
+        car.move_speed = RAIL_TRAIN_SPEED + random.uniform(-2.0, 2.0)
         self.obstacles.append(car)
 
     @property
@@ -1042,9 +1046,12 @@ class Game:
         return [i for i in range(3) if i not in busy]
 
     def add_train(self, lane, s):
-        self.obstacles.append(Obstacle(
-            "train", LANES[lane], 0.12, s, 2.06, 2.5,
-            random.uniform(7.0, 10.5), random.choice(TRAIN_COLORS)))
+        car = Obstacle("train", LANES[lane], 0.12, s, 2.06, 2.5,
+                       random.uniform(7.0, 10.5), random.choice(TRAIN_COLORS))
+        # 车头在近端(-z)，因此迎面行驶 = 里程递减
+        car.moving = True
+        car.move_speed = random.uniform(2.0, 3.5)
+        self.obstacles.append(car)
 
     def add_barrier(self, lane, s):
         self.obstacles.append(Obstacle(
@@ -1114,10 +1121,9 @@ class Game:
         # 障碍物存的是里程 s，屏幕 z 由 s - travel 现算，因此不需要逐帧搬家
         kill = self.travel + DESPAWN_Z
         if self.obstacles:
-            far_kill = self.travel + 115.0
+            # 迎面列车穿过玩家后从近端回收；普通障碍按远端回收
             self.obstacles = [o for o in self.obstacles
-                              if o.s + o.sz * 0.5 > kill
-                              and not (o.moving and o.s - o.sz * 0.5 > far_kill)]
+                              if o.s + o.sz * 0.5 > kill]
         if self.coin_list:
             self.coin_list = [c for c in self.coin_list if c.s > kill - 4.0]
         if self.pickups:
@@ -1138,10 +1144,26 @@ class Game:
         self.next_rail -= d
         if self.next_rail <= 0.0:
             self._spawn_rail_train()
-            self.next_rail = random.uniform(26.0, 40.0)
+            self.next_rail = random.uniform(70.0, 105.0)
         for ob in self.obstacles:
             if ob.moving:
-                ob.s += ob.move_speed * dt
+                ob.s -= ob.move_speed * dt     # 迎面：里程递减
+
+        # 迎面列车会从远处漂进登车区；这些车道必须一直保持空旷
+        if self.ramps:
+            keep = []
+            for ob in self.obstacles:
+                bad = False
+                if ob.moving and not ob.walkable and not ob.rail:
+                    for rp in self.ramps:
+                        if (abs(ob.x - rp.x) < 0.4 and
+                                ob.s + ob.sz * 0.5 > rp.s0 - 6.0 and
+                                ob.s - ob.sz * 0.5 < rp.s0 + rp.length + 14.0):
+                            bad = True
+                            break
+                if not bad:
+                    keep.append(ob)
+            self.obstacles = keep
 
         self.speed = min(SPEED_MAX, SPEED_BASE + self.dist * 0.0105)
 
@@ -1253,7 +1275,7 @@ class Game:
         p = self.player
         ps = self.travel
         # 玩家自身纵向有 0.9 的厚度，单帧位移远小于它，只需很小的扫掠余量
-        sweep = min(self.speed * dt * 0.5, 0.35)
+        sweep = min((self.speed + 10.0) * dt * 0.55, 0.6)
         px0, px1 = p.x - 0.40, p.x + 0.40
         py0, py1 = p.y, p.y + p.height
         pz0, pz1 = ps - 0.45 - sweep, ps + 0.45 + sweep
@@ -1699,7 +1721,7 @@ class Game:
             self._soft_shadow(r, ob.x, z, ob.sx * 0.5 + 0.16, hz + 0.16)
 
             mdl = self.models.get(ob.kind)
-            if ob.moving:
+            if ob.rail:
                 self._draw_rail_train(r, ob, base, z, pitch)
             elif mdl is not None:
                 r.mesh(mdl, ob.x, base, z, ob.sx, ob.sy, ob.sz,
