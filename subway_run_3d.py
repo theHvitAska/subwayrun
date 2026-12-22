@@ -9,6 +9,12 @@
     世界坐标 -> 相机空间(点积投影) -> 近平面裁剪(Sutherland-Hodgman)
              -> 透视投影 -> 背面剔除 -> 画家算法排序 -> 距离雾 -> 多边形填充
 
+地形：
+    跑道高度 = track_y(里程)，三组正弦叠加的连续起伏。
+    障碍物存"里程 s"，屏幕 z = s - travel，高度 = track_y(s)，
+    箱体按两端高度差加俯仰角，整体贴着坡面走。
+    相机用前方坡度做俯仰前馈，上坡抬头、下坡低头。
+
 操作：
     ← → / A D    左右换道
     ↑ / W / 空格 跳跃
@@ -29,6 +35,7 @@ import pygame
 # ---------------------------------------------------------------------------
 # 基础常量
 # ---------------------------------------------------------------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WIDTH, HEIGHT = 1280, 720
 FPS = 60
 
@@ -61,6 +68,37 @@ LANE_SPEED = 17.0                 # 换道插值速度
 ROLL_TIME = 0.55
 
 SPEED_BASE, SPEED_MAX = 17.0, 37.0
+
+# ---------------------------------------------------------------------------
+# 地形：跑道沿里程 s 高低起伏（三组正弦叠加，坡度平缓、可无限延伸）
+# ---------------------------------------------------------------------------
+TRACK_WAVES = (
+    (0.0260, 3.80, 0.00),   # 主起伏：波长约 240，振幅 3.8
+    (0.0480, 0.80, 2.10),   # 小颠簸：让坡面不那么"规矩"
+    (0.0095, 2.30, 4.40),   # 长趋势：大缓坡
+)
+T_W1, T_A1, T_P1 = TRACK_WAVES[0]
+T_W2, T_A2, T_P2 = TRACK_WAVES[1]
+T_W3, T_A3, T_P3 = TRACK_WAVES[2]
+
+MAX_SLOPE = T_A1 * T_W1 + T_A2 * T_W2 + T_A3 * T_W3   # 最陡 ≈ 0.18（10°）
+CAM_PITCH = -0.11        # 平地时的基准俯角
+CAM_BACK = -8.2          # 相机在玩家身后的 z
+CAM_HORIZ = 17.2         # 相机到注视点的水平距离
+BG_PAD = 900             # 天空图上下额外预留的像素
+BG_GLOW = BG_PAD // 2 + int(HEIGHT * 0.41)   # 光带在天空图内的 y
+
+
+def track_y(s):
+    """里程 s 处的跑道表面高度。"""
+    return (T_A1 * math.sin(s * T_W1 + T_P1) +
+            T_A2 * math.sin(s * T_W2 + T_P2) +
+            T_A3 * math.sin(s * T_W3 + T_P3))
+
+
+def track_slope(s, h=0.5):
+    """里程 s 处的坡度 dy/ds（正 = 上坡）。"""
+    return (track_y(s + h) - track_y(s - h)) / (2.0 * h)
 
 PLAYER_H = 1.86                   # 站立碰撞高度
 ROLL_H = 0.86                     # 翻滚碰撞高度
@@ -198,9 +236,9 @@ class Renderer:
         self.faces.clear()
 
     # ---- 核心：一个面片入队 ------------------------------------------------
-    def push(self, cverts, normal, vis_pt, color, bias=0.0, lit=True):
-        # 背面剔除
-        if normal is not None:
+    def push(self, cverts, normal, vis_pt, color, bias=0.0, lit=True, cull=True):
+        # 背面剔除（地形面不参与：上坡路面高过视点时用 up 法线会被误判成背面）
+        if normal is not None and cull:
             px, py, pz = self.cam.pos
             if ((vis_pt[0] - px) * normal[0] +
                     (vis_pt[1] - py) * normal[1] +
@@ -225,7 +263,7 @@ class Renderer:
         for p in poly:
             depth += p[2]
         depth /= len(poly)
-        if depth > FOG_END + 16.0:
+        if depth > FOG_END + 72.0:
             return
 
         pts = [(WIDTH * 0.5 + FOCAL * p[0] / p[2],
@@ -252,28 +290,60 @@ class Renderer:
         self.faces.append((depth + bias, pts, c))
 
     # ---- 四边形（世界坐标） -----------------------------------------------
-    def quad(self, pts, color, normal=None, bias=0.0, lit=True):
+    def quad(self, pts, color, normal=None, bias=0.0, lit=True, cull=True):
         cv = [self.cam.to_cam(p) for p in pts]
-        self.push(cv, normal, pts[0] if normal else None, color, bias, lit)
+        self.push(cv, normal, pts[0] if normal else None, color, bias, lit, cull)
 
     # ---- 立方体 ------------------------------------------------------------
-    def box(self, cx, cy, cz, sx, sy, sz, color, bias=0.0, yaw=0.0):
+    def box(self, cx, cy, cz, sx, sy, sz, color, bias=0.0, yaw=0.0, pitch=0.0):
+        """pitch > 0 表示车头朝下（沿坡面贴合）。"""
         hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
         ca = math.cos(yaw) if yaw else 1.0
         sa = math.sin(yaw) if yaw else 0.0
+        cp = math.cos(pitch) if pitch else 1.0
+        sp = math.sin(pitch) if pitch else 0.0
         verts = []
         for ux, uy, uz in _BOX_LOCAL:
             lx, ly, lz = ux * hx, uy * hy, uz * hz
+            if pitch:
+                ly, lz = ly * cp - lz * sp, ly * sp + lz * cp
             verts.append((cx + lx * ca + lz * sa,
                           cy + ly,
                           cz - lx * sa + lz * ca))
         cv = [self.cam.to_cam(v) for v in verts]
         for idxs, nrm in _BOX_FACES:
             nx, ny, nz = nrm
+            if pitch:
+                ny, nz = ny * cp - nz * sp, ny * sp + nz * cp
             if yaw:
                 nx, nz = nx * ca + nz * sa, -nx * sa + nz * ca
             face = (cv[idxs[0]], cv[idxs[1]], cv[idxs[2]], cv[idxs[3]])
             self.push(face, (nx, ny, nz), verts[idxs[0]], color, bias)
+
+    # ---- 三角网格（导入的 OBJ 模型） ---------------------------------------
+    def mesh(self, m, x, y, z, sx, sy, sz, yaw=0.0, pitch=0.0,
+             base_color=None, bias=0.0):
+        """把 Mesh 摆到 (x,y,z)，并按 (sx,sy,sz) 拉伸到目标包围盒。"""
+        cy_, sy_ = math.cos(yaw), math.sin(yaw)
+        cp, sp = math.cos(pitch), math.sin(pitch)
+        wv = []
+        cv = []
+        for vx, vy, vz in m.verts:
+            vx *= sx
+            vy *= sy
+            vz *= sz
+            rx = vx * cy_ + vz * sy_          # yaw（绕 Y）
+            rz = -vx * sy_ + vz * cy_
+            ry = vy * cp - rz * sp            # pitch（绕 X）
+            rz = vy * sp + rz * cp
+            wx, wy, wz = x + rx, y + ry, z + rz
+            wv.append((wx, wy, wz))
+            cv.append(self.cam.to_cam((wx, wy, wz)))
+        for (i0, i1, i2, ci), (nx, ny, nz) in zip(m.faces, m.normals):
+            ny, nz = ny * cp - nz * sp, ny * sp + nz * cp
+            nx, nz = nx * cy_ + nz * sy_, -nx * sy_ + nz * cy_
+            col = base_color if (base_color is not None and not m.has_mtl) else m.colors[ci]
+            self.push((cv[i0], cv[i1], cv[i2]), (nx, ny, nz), wv[i0], col, bias)
 
     # ---- 始终面向相机的多边形（圆盘 / 金币） -------------------------------
     def disc(self, x, y, z, rx, ry, color, sides=10, bias=0.0, spin=0.0):
@@ -315,12 +385,219 @@ class Renderer:
 
 
 # ---------------------------------------------------------------------------
+# 自定义 3D 模型（OBJ）
+#
+# 约定：把 .obj 放进脚本旁边的 models/ 目录，文件名即"槽位"：
+#     models/train.obj     替换列车
+#     models/barrier.obj   替换矮栏
+#     models/bar.obj       替换横杆
+#     models/player.obj    替换玩家
+# 模型的局部坐标会被自动归一化：水平居中、底面贴 y=0、整体塞进该槽位的包围盒，
+# 所以任何尺寸/朝向的模型都能直接用。材质颜色读同名 .mtl 的 Kd。
+# 面数超过上限会自动做顶点聚类简化。
+# ---------------------------------------------------------------------------
+MAX_MESH_TRIS = 340
+
+
+class Mesh:
+    __slots__ = ("name", "verts", "faces", "normals", "colors", "has_mtl", "tris")
+
+    def __init__(self, name, verts, faces, colors, has_mtl):
+        self.name = name
+        self.verts = verts
+        self.faces = faces
+        self.colors = colors
+        self.has_mtl = has_mtl
+        self.tris = len(faces)
+        self.normals = []
+        for i0, i1, i2, _ in faces:
+            a, b, c = verts[i0], verts[i1], verts[i2]
+            ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+            vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+            self.normals.append((nx / ln, ny / ln, nz / ln))
+
+
+def _load_mtl(path):
+    """读 .mtl 里的漫反射色 Kd。"""
+    colors = {}
+    cur = None
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                p = line.split()
+                if not p:
+                    continue
+                if p[0] == "newmtl" and len(p) > 1:
+                    cur = p[1]
+                    colors[cur] = (200, 202, 210)
+                elif p[0] == "Kd" and cur and len(p) >= 4:
+                    try:
+                        colors[cur] = tuple(
+                            max(0, min(255, int(round(float(v) * 255)))) for v in p[1:4])
+                    except ValueError:
+                        pass
+    except OSError:
+        pass
+    return colors
+
+
+def _cluster(verts, faces, res):
+    """顶点聚类简化：把空间网格内的顶点合并，丢掉退化三角形。"""
+    mn = [min(v[i] for v in verts) for i in range(3)]
+    mx = [max(v[i] for v in verts) for i in range(3)]
+    span = max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) or 1.0
+    cell = span / res
+    index = {}
+    acc = []
+    sums = []
+    remap = [0] * len(verts)
+    for i, v in enumerate(verts):
+        k = (int((v[0] - mn[0]) / cell), int((v[1] - mn[1]) / cell),
+             int((v[2] - mn[2]) / cell))
+        j = index.get(k)
+        if j is None:
+            j = len(sums)
+            index[k] = j
+            sums.append([0.0, 0.0, 0.0])
+            acc.append(0)
+        sv = sums[j]
+        sv[0] += v[0]
+        sv[1] += v[1]
+        sv[2] += v[2]
+        acc[j] += 1
+        remap[i] = j
+    new_verts = [(s[0] / n, s[1] / n, s[2] / n) for s, n in zip(sums, acc)]
+    new_faces = []
+    for i0, i1, i2, ci in faces:
+        a, b, c = remap[i0], remap[i1], remap[i2]
+        if a != b and b != c and a != c:
+            new_faces.append((a, b, c, ci))
+    return new_verts, new_faces
+
+
+def load_obj(path, name=""):
+    """解析 OBJ，返回归一化到单位包围盒的 Mesh（x/z 居中，底面 y=0）。"""
+    verts = []
+    faces = []
+    colors = [(200, 202, 210)]
+    color_index = {}
+    mtl = {}
+    cur = 0
+    base = os.path.dirname(path)
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            p = line.split()
+            if not p:
+                continue
+            tag = p[0]
+            if tag == "v" and len(p) >= 4:
+                try:
+                    verts.append((float(p[1]), float(p[2]), float(p[3])))
+                except ValueError:
+                    pass
+            elif tag == "f" and len(p) >= 4:
+                idx = []
+                for tok in p[1:]:
+                    s0 = tok.split("/")[0]
+                    if not s0:
+                        continue
+                    i = int(s0)
+                    i = i - 1 if i > 0 else len(verts) + i
+                    if 0 <= i < len(verts):
+                        idx.append(i)
+                for j in range(1, len(idx) - 1):
+                    faces.append((idx[0], idx[j], idx[j + 1], cur))
+            elif tag == "usemtl" and len(p) > 1:
+                nm = p[1]
+                if nm not in color_index:
+                    color_index[nm] = len(colors)
+                    colors.append(mtl.get(nm, (200, 202, 210)))
+                cur = color_index[nm]
+            elif tag == "mtllib" and len(p) > 1:
+                mtl = _load_mtl(os.path.join(base, p[1]))
+    if not verts or not faces:
+        raise ValueError("没有可用的顶点/三角面")
+
+    # 统一朝向：有向体积为负说明面是顺时针绕的，翻过来
+    vol = 0.0
+    for i0, i1, i2, _ in faces:
+        a, b, c = verts[i0], verts[i1], verts[i2]
+        vol += (a[0] * (b[1] * c[2] - b[2] * c[1])
+                - a[1] * (b[0] * c[2] - b[2] * c[0])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]))
+    if vol < 0:
+        faces = [(i0, i2, i1, ci) for i0, i1, i2, ci in faces]
+
+    # 面数超限就逐级简化
+    if len(faces) > MAX_MESH_TRIS:
+        for res in (56, 44, 34, 26, 20, 15, 11, 8, 6, 4, 3):
+            verts, faces = _cluster(verts, faces, res)
+            if len(faces) <= MAX_MESH_TRIS:
+                break
+
+    # 归一化到单位盒：x/z 居中到 [-0.5,0.5]，y 从 0 到 1
+    mnx = min(v[0] for v in verts); mxx = max(v[0] for v in verts)
+    mny = min(v[1] for v in verts); mxy = max(v[1] for v in verts)
+    mnz = min(v[2] for v in verts); mxz = max(v[2] for v in verts)
+    ex = (mxx - mnx) or 1.0
+    ey = (mxy - mny) or 1.0
+    ez = (mxz - mnz) or 1.0
+    cx = (mnx + mxx) * 0.5
+    cz = (mnz + mxz) * 0.5
+    unit = [((v[0] - cx) / ex, (v[1] - mny) / ey, (v[2] - cz) / ez) for v in verts]
+    return Mesh(name or os.path.basename(path), unit, faces, colors, bool(mtl))
+
+
+def load_models(folder):
+    """扫描 models/ 下与槽位同名的 .obj。返回 ({slot: Mesh}, 提示文本)。"""
+    slots = ("train", "barrier", "bar", "player")
+    got = {}
+    notes = []
+    for slot in slots:
+        path = os.path.join(folder, slot + ".obj")
+        if not os.path.exists(path):
+            continue
+        try:
+            m = load_obj(path, slot)
+            got[slot] = m
+            notes.append("%s(%d面)" % (slot, m.tris))
+        except Exception as e:
+            notes.append("%s 失败:%s" % (slot, e))
+    return got, notes
+
+
+# ---------------------------------------------------------------------------
 # 字体
 # ---------------------------------------------------------------------------
+# 直接按路径找中文字体：比 pygame.font.match_font 可靠得多。
+# 有些 Windows 机器的字体注册表里存在非法项，match_font / SysFont 会直接抛
+# TypeError: expected str, bytes or os.PathLike object, not int，导致游戏一启动就崩。
+FONT_FILES = (
+    r"C:/Windows/Fonts/msyh.ttc",
+    r"C:/Windows/Fonts/msyhbd.ttc",
+    r"C:/Windows/Fonts/msyhl.ttc",
+    r"C:/Windows/Fonts/simhei.ttf",
+    r"C:/Windows/Fonts/Deng.ttf",
+    r"C:/Windows/Fonts/simsun.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/STHeiti Medium.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+)
+
+
 def _find_cjk_font():
-    for name in ("microsoftyahei", "microsoft yahei", "msyh", "msyhbd", "simhei",
-                 "dengxian", "simsun", "notosanscjksc", "notosanscjk",
-                 "sourcehansanssc", "pingfangsc", "heiti", "stheiti"):
+    for path in FONT_FILES:
+        if os.path.exists(path):
+            try:
+                pygame.font.Font(path, 16)      # 能打开才算数
+                return path
+            except Exception:
+                continue
+    for name in ("microsoftyahei", "msyh", "simhei", "dengxian", "simsun",
+                 "notosanscjksc", "pingfangsc", "heiti"):
         try:
             p = pygame.font.match_font(name)
         except Exception:
@@ -339,11 +616,19 @@ def get_font(size, bold=False):
     key = (size, bold)
     f = _FONT_CACHE.get(key)
     if f is None:
-        if CJK_FONT:
-            f = pygame.font.Font(CJK_FONT, size)
+        f = None
+        for path in (CJK_FONT, None):          # None = pygame 内置字体，永远可用
+            try:
+                f = pygame.font.Font(path, size)
+                break
+            except Exception:
+                f = None
+        if f is None:
+            f = pygame.font.Font(None, size)
+        try:
             f.set_bold(bold)
-        else:
-            f = pygame.font.SysFont("arial", size, bold=bold)
+        except Exception:
+            pass
         _FONT_CACHE[key] = f
     return f
 
@@ -356,13 +641,16 @@ def T(cn_text, en_text):
 # 游戏对象
 # ---------------------------------------------------------------------------
 class Obstacle:
-    __slots__ = ("kind", "x", "y0", "z", "sx", "sy", "sz", "color")
+    """障碍物用"跑道里程 s"定位：s 不随滚动改变，屏幕 z = s - travel，
+    这样高度永远等于 track_y(s)，坡度怎么起伏都不会漂移。"""
 
-    def __init__(self, kind, lane_x, y0, z, sx, sy, sz, color=(200, 80, 80)):
+    __slots__ = ("kind", "x", "y0", "s", "sx", "sy", "sz", "color")
+
+    def __init__(self, kind, lane_x, y0, s, sx, sy, sz, color=(200, 80, 80)):
         self.kind = kind
         self.x = lane_x
         self.y0 = y0
-        self.z = z
+        self.s = s
         self.sx = sx
         self.sy = sy
         self.sz = sz
@@ -370,12 +658,14 @@ class Obstacle:
 
 
 class Coin:
-    __slots__ = ("x", "y", "z", "spin")
+    """y 是"相对跑道表面"的高度。"""
 
-    def __init__(self, x, y, z):
+    __slots__ = ("x", "y", "s", "spin")
+
+    def __init__(self, x, y, s):
         self.x = x
         self.y = y
-        self.z = z
+        self.s = s
         self.spin = random.uniform(0.0, 6.28)
 
 
@@ -465,6 +755,11 @@ class Game:
         self.f_big = get_font(74, True)
         self.f_small = get_font(22)
 
+        self.models, model_notes = load_models(os.path.join(BASE_DIR, "models"))
+        self.model_notes = model_notes
+        for note in model_notes:
+            print("[models]", note)
+
         self.best = self._load_best()
         self.player = Player()
         self.reset()
@@ -507,7 +802,10 @@ class Game:
         self.flash = 0.0
         self.cam_x = 0.0
         self.cam_roll = 0.0
+        self.cam_pitch = CAM_PITCH
         self.new_record = False
+        self.toast = ""
+        self.toast_t = 0.0
 
     def start(self):
         self.reset()
@@ -517,59 +815,59 @@ class Game:
         self.next_spawn = SPAWN_Z + random.uniform(28.0, 36.0)
 
     # ---------------- 关卡生成 ----------------
-    def add_train(self, lane, z):
+    def add_train(self, lane, s):
         self.obstacles.append(Obstacle(
-            "train", LANES[lane], 0.12, z, 2.06, 2.5,
+            "train", LANES[lane], 0.12, s, 2.06, 2.5,
             random.uniform(7.0, 10.5), random.choice(TRAIN_COLORS)))
 
-    def add_barrier(self, lane, z):
+    def add_barrier(self, lane, s):
         self.obstacles.append(Obstacle(
-            "barrier", LANES[lane], 0.0, z, 2.0, 0.86, 0.55, (232, 140, 58)))
+            "barrier", LANES[lane], 0.0, s, 2.0, 0.86, 0.55, (232, 140, 58)))
 
-    def add_bar(self, lane, z):
+    def add_bar(self, lane, s):
         self.obstacles.append(Obstacle(
-            "bar", LANES[lane], 1.55, z, 2.0, 1.05, 0.55, (84, 196, 232)))
+            "bar", LANES[lane], 1.55, s, 2.0, 1.05, 0.55, (84, 196, 232)))
 
-    def coin_line(self, lane, z, n):
+    def coin_line(self, lane, s, n):
         for i in range(n):
-            self.coin_list.append(Coin(LANES[lane], 1.05, z + i * 2.3))
+            self.coin_list.append(Coin(LANES[lane], 1.05, s + i * 2.3))
 
-    def coin_arc(self, lane, z, n):
+    def coin_arc(self, lane, s, n):
         for i in range(n):
             u = i / max(1, n - 1)
             self.coin_list.append(
-                Coin(LANES[lane], 1.0 + 1.15 * math.sin(math.pi * u), z + (i - n * 0.5) * 2.0))
+                Coin(LANES[lane], 1.0 + 1.15 * math.sin(math.pi * u), s + (i - n * 0.5) * 2.0))
 
-    def spawn_pattern(self, z):
+    def spawn_pattern(self, s):
         r = random.random()
         lanes = (0, 1, 2)
         if r < 0.26:
             lane = random.choice(lanes)
-            self.add_train(lane, z)
-            self.coin_line(random.choice([l for l in lanes if l != lane]), z - 4.0, 5)
+            self.add_train(lane, s)
+            self.coin_line(random.choice([l for l in lanes if l != lane]), s - 4.0, 5)
         elif r < 0.46:
             free = random.choice(lanes)
             for l in lanes:
                 if l != free:
-                    self.add_train(l, z + random.uniform(-1.5, 1.5))
-            self.coin_line(free, z - 7.0, 9)
+                    self.add_train(l, s + random.uniform(-1.5, 1.5))
+            self.coin_line(free, s - 7.0, 9)
         elif r < 0.64:
             blocked = random.sample(lanes, 2)
             for l in blocked:
-                self.add_barrier(l, z)
-            self.coin_arc(random.choice(blocked), z, 7)
+                self.add_barrier(l, s)
+            self.coin_arc(random.choice(blocked), s, 7)
         elif r < 0.80:
             blocked = random.sample(lanes, random.choice((1, 2)))
             for l in blocked:
-                self.add_bar(l, z)
+                self.add_bar(l, s)
             free = [l for l in lanes if l not in blocked]
-            self.coin_line(random.choice(free), z - 2.0, 4)
+            self.coin_line(random.choice(free), s - 2.0, 4)
         elif r < 0.92:
             for l in lanes:
-                self.add_barrier(l, z)
-            self.coin_arc(1, z, 9)
+                self.add_barrier(l, s)
+            self.coin_arc(1, s, 9)
         else:
-            self.coin_line(random.choice(lanes), z, 6)
+            self.coin_line(random.choice(lanes), s, 6)
 
     # ---------------- 世界推进 ----------------
     def scroll(self, dt):
@@ -577,19 +875,16 @@ class Game:
         self.travel += d
         self.dist += d
 
-        for ob in self.obstacles:
-            ob.z -= d
-        for c in self.coin_list:
-            c.z -= d
-
+        # 障碍物存的是里程 s，屏幕 z 由 s - travel 现算，因此不需要逐帧搬家
+        kill = self.travel + DESPAWN_Z
         if self.obstacles:
-            self.obstacles = [o for o in self.obstacles if o.z + o.sz * 0.5 > DESPAWN_Z]
+            self.obstacles = [o for o in self.obstacles if o.s + o.sz * 0.5 > kill]
         if self.coin_list:
-            self.coin_list = [c for c in self.coin_list if c.z > DESPAWN_Z - 4.0]
+            self.coin_list = [c for c in self.coin_list if c.s > kill - 4.0]
 
         self.next_spawn -= d
         if self.next_spawn <= SPAWN_Z:
-            self.spawn_pattern(SPAWN_Z)
+            self.spawn_pattern(self.travel + SPAWN_Z)
             self.next_spawn = SPAWN_Z + random.uniform(25.0, 35.0)
 
         self.speed = min(SPEED_MAX, SPEED_BASE + self.dist * 0.0105)
@@ -600,6 +895,8 @@ class Game:
             self.flash = max(0.0, self.flash - dt * 3.0)
         if self.shake > 0.0:
             self.shake = max(0.0, self.shake - dt * 2.6)
+        if self.toast_t > 0.0:
+            self.toast_t = max(0.0, self.toast_t - dt)
 
         if self.state == "menu":
             self.speed = 11.0
@@ -645,39 +942,48 @@ class Game:
             sx = random.uniform(-a, a)
             sy = random.uniform(-a, a)
 
-        cam_y = 3.15 + p.y * 0.30
-        self.cam.look_at((self.cam_x + sx, cam_y + sy, -8.2),
-                         (self.cam_x * 1.1, 1.25 + p.y * 0.45, 9.0),
-                         self.cam_roll)
+        # 相机站在玩家脚下的地形高度上；再用前方坡度前馈俯仰角，
+        # 上坡时抬头、下坡时低头，坡道才不会糊住视野
+        gy = track_y(self.travel)
+        slope = track_slope(self.travel + 5.0)
+        pitch = clamp(CAM_PITCH + math.atan(slope) * 1.15, -0.48, 0.36)
+
+        self.cam_pitch = pitch
+        cam_y = gy + 3.15 + p.y * 0.30
+        self.cam.look_at(
+            (self.cam_x + sx, cam_y + sy, CAM_BACK),
+            (self.cam_x * 1.1, cam_y + math.tan(pitch) * CAM_HORIZ, CAM_BACK + CAM_HORIZ),
+            self.cam_roll)
 
     # ---------------- 碰撞 ----------------
     def _check_collisions(self, dt):
         p = self.player
-        # 玩家自身 z 向有 0.9 的厚度，单帧位移远小于它，只需很小的扫掠余量
+        ps = self.travel
+        # 玩家自身纵向有 0.9 的厚度，单帧位移远小于它，只需很小的扫掠余量
         sweep = min(self.speed * dt * 0.5, 0.35)
         px0, px1 = p.x - 0.40, p.x + 0.40
         py0, py1 = p.y, p.y + p.height
-        pz0, pz1 = -0.45 - sweep, 0.45 + sweep
+        pz0, pz1 = ps - 0.45 - sweep, ps + 0.45 + sweep
 
         for ob in self.obstacles:
-            if abs(ob.z) > ob.sz * 0.5 + 3.0:
+            if abs(ob.s - ps) > ob.sz * 0.5 + 3.0:
                 continue
             ox0, ox1 = ob.x - ob.sx * 0.5, ob.x + ob.sx * 0.5
             oy0, oy1 = ob.y0, ob.y0 + ob.sy
-            oz0, oz1 = ob.z - ob.sz * 0.5, ob.z + ob.sz * 0.5
+            oz0, oz1 = ob.s - ob.sz * 0.5, ob.s + ob.sz * 0.5
             if px1 > ox0 and px0 < ox1 and py1 > oy0 and py0 < oy1 and pz1 > oz0 and pz0 < oz1:
                 self._die(ob)
                 return
 
         for c in self.coin_list:
-            if -1.2 < c.z < 1.2 and abs(c.x - p.x) < 0.68 and (p.y - 0.4) < c.y < (p.y + p.height + 0.4):
-                self._burst(c.x, c.y, c.z)
-                c.z = -999.0
+            if ps - 1.2 < c.s < ps + 1.2 and abs(c.x - p.x) < 0.68 and (p.y - 0.4) < c.y < (p.y + p.height + 0.4):
+                self._burst(c.x, c.y, c.s - ps)
+                c.s = -1.0e9
                 self.coins += 1
                 self.score += 10
                 self.flash = 0.42
         if self.coin_list:
-            self.coin_list = [c for c in self.coin_list if c.z > -900.0]
+            self.coin_list = [c for c in self.coin_list if c.s > -1.0e8]
 
     def _die(self, ob):
         self.state = "dead"
@@ -723,27 +1029,33 @@ class Game:
 
     # ---------------- 绘制 ----------------
     def _make_background(self):
-        surf = pygame.Surface((WIDTH, HEIGHT))
-        horizon = HEIGHT * 0.41
-        for y in range(HEIGHT):
-            t = (y / HEIGHT) ** 1.5
+        """天空画成一张比屏幕高一截的长图，绘制时按相机俯仰整体位移，
+        这样地平线光带永远贴着真正的地平线（上下坡时才不会出现硬接缝）。"""
+        bh = HEIGHT + BG_PAD
+        surf = pygame.Surface((WIDTH, bh))
+        for y in range(bh):
+            u = (y - BG_GLOW) / HEIGHT + 0.41
+            t = clamp(u, 0.0, 1.0) ** 1.5
             c = mix(SKY_TOP, SKY_BOT, t)
-            g = max(0.0, 1.0 - abs(y - horizon) / 150.0) ** 2
+            g = max(0.0, 1.0 - abs(y - BG_GLOW) / 150.0) ** 2
             if g > 0.0:
                 c = mix(c, HORIZON_GLOW, g * 0.42)
             pygame.draw.line(surf, c, (0, y), (WIDTH, y))
         # 星点
         rnd = random.Random(2024)
-        for _ in range(90):
+        for _ in range(150):
             x = rnd.randrange(WIDTH)
-            y = int(rnd.uniform(0, horizon - 20))
-            b = rnd.randint(40, 120)
-            surf.set_at((x, y), (b, b + 12, b + 30))
+            y = int(rnd.uniform(BG_GLOW - 430, BG_GLOW - 30))
+            if 0 <= y < bh:
+                b = rnd.randint(40, 120)
+                surf.set_at((x, y), (b, b + 12, b + 30))
         return surf
 
     def draw(self):
         screen = self.screen
-        screen.blit(self.bg, (0, 0))
+        # 天空随相机俯仰上下滑动，让光带始终落在地平线上
+        bg_y = int(HEIGHT * 0.5 + FOCAL * math.tan(self.cam_pitch)) - BG_GLOW
+        screen.blit(self.bg, (0, bg_y))
 
         r = self.renderer
         r.begin()
@@ -760,20 +1072,42 @@ class Game:
             self._draw_flash()
         self._draw_hud()
 
+    # --- 地形辅助：让平面贴合起伏的跑道 ---
+    def _gquad(self, x0, x1, z0, z1, lift=0.0):
+        y0 = track_y(self.travel + z0) + lift
+        y1 = track_y(self.travel + z1) + lift
+        return ((x0, y0, z0), (x1, y0, z0), (x1, y1, z1), (x0, y1, z1))
+
+    def _wquad(self, x, yb, yt, z0, z1):
+        y0 = track_y(self.travel + z0)
+        y1 = track_y(self.travel + z1)
+        return ((x, y0 + yb, z0), (x, y1 + yb, z1),
+                (x, y1 + yt, z1), (x, y0 + yt, z0))
+
     # --- 地面 ---
     def _draw_ground(self, r):
         seg = 2.0
         off = self.travel % seg
         idx0 = int(self.travel / seg)
         z = -14.0 - off
-        for i in range(72):
+        for i in range(58):          # 近处 2 米一格，保证坡面细腻
             zz = z + i * seg
-            if zz > 124.0:
+            if zz > 100.0:
                 break
             c = GROUND_A if (i + idx0) % 2 == 0 else GROUND_B
-            r.quad(((5.15, 0.0, zz), (5.15, 0.0, zz + seg),
-                    (-5.15, 0.0, zz + seg), (-5.15, 0.0, zz)), c,
-                   (0.0, 1.0, 0.0), bias=2.0)
+            r.quad(self._gquad(-5.15, 5.15, zz, zz + seg), c,
+                   (0.0, 1.0, 0.0), bias=2.0, cull=False)
+        # 远处已经完全被雾吃掉，用 8 米一格，省掉一大半四边形
+        seg = 8.0
+        far = max(z + 58 * 2.0, 100.0)
+        off2 = (self.travel + far) % seg
+        zz = far - off2
+        for i in range(14):
+            if zz > 180.0:
+                break
+            r.quad(self._gquad(-5.15, 5.15, zz, zz + seg), GROUND_A,
+                   (0.0, 1.0, 0.0), bias=2.0, cull=False)
+            zz += seg
 
         # 车道虚线
         seg = 5.2
@@ -781,13 +1115,12 @@ class Game:
         z = -14.0 - off
         for side in (-1, 1):
             x = side * 1.175
-            for i in range(26):
+            for i in range(34):
                 zz = z + i * seg
-                if zz > 118.0:
+                if zz > 100.0:
                     break
-                r.quad(((x - 0.07, 0.02, zz), (x + 0.07, 0.02, zz),
-                        (x + 0.07, 0.02, zz + 2.6), (x - 0.07, 0.02, zz + 2.6)),
-                       C_LINE, (0.0, 1.0, 0.0), bias=1.3, lit=False)
+                r.quad(self._gquad(x - 0.07, x + 0.07, zz, zz + 2.6, 0.02),
+                       C_LINE, (0.0, 1.0, 0.0), bias=1.3, lit=False, cull=False)
 
         # 跑道外缘亮带（分成小段，保证画家算法排序正确）
         seg = 6.0
@@ -795,14 +1128,12 @@ class Game:
         z = -14.0 - off
         for side in (-1, 1):
             x = side * (TRACK_HALF - 0.16)
-            for i in range(22):
+            for i in range(30):
                 zz = z + i * seg
-                if zz > 118.0:
+                if zz > 100.0:
                     break
-                r.quad(((x - 0.10, 0.03, zz), (x + 0.10, 0.03, zz),
-                        (x + 0.10, 0.03, zz + seg - 0.4),
-                        (x - 0.10, 0.03, zz + seg - 0.4)),
-                       (70, 90, 126), (0.0, 1.0, 0.0), bias=1.25, lit=False)
+                r.quad(self._gquad(x - 0.10, x + 0.10, zz, zz + seg - 0.4, 0.03),
+                       (70, 90, 126), (0.0, 1.0, 0.0), bias=1.25, lit=False, cull=False)
 
     # --- 两侧墙体 ---
     def _draw_walls(self, r):
@@ -813,88 +1144,162 @@ class Game:
         for side in (-1, 1):
             x = side * (TRACK_HALF + 0.35)
             nx = -side
-            for i in range(24):
+            for i in range(30):
                 z = zbase + i * seg
-                if z > 120.0:
+                if z > 168.0:
                     break
                 alt = (i + idx0) % 2 == 0
                 c = WALL_A if alt else WALL_B
-                r.quad(((x, 0.45, z), (x, 0.45, z + seg),
-                        (x, 3.6, z + seg), (x, 3.6, z)),
+                r.quad(self._wquad(x, 0.45, 3.6, z, z + seg),
                        c, (nx, 0.0, 0.0), bias=0.6)
+                if z > 72.0:      # 远处只保留主墙面，细节已不足一像素
+                    continue
                 # 踢脚
-                r.quad(((x, 0.0, z), (x, 0.0, z + seg),
-                        (x, 0.45, z + seg), (x, 0.45, z)),
+                r.quad(self._wquad(x, 0.0, 0.45, z, z + seg),
                        (54, 60, 80), (nx, 0.0, 0.0), bias=0.62)
                 # 分缝
-                r.quad(((x - side * 0.01, 0.45, z), (x - side * 0.01, 0.45, z + 0.16),
-                        (x - side * 0.01, 3.6, z + 0.16), (x - side * 0.01, 3.6, z)),
+                r.quad(self._wquad(x - side * 0.01, 0.45, 3.6, z, z + 0.16),
                        (50, 56, 74), (nx, 0.0, 0.0), bias=0.58)
                 # 顶部灯槽
-                r.quad(((x - side * 0.03, 3.30, z + 0.35), (x - side * 0.03, 3.30, z + seg - 0.35),
-                        (x - side * 0.03, 3.52, z + seg - 0.35), (x - side * 0.03, 3.52, z + 0.35)),
+                r.quad(self._wquad(x - side * 0.03, 3.30, 3.52, z + 0.35, z + seg - 0.35),
                        (118, 110, 88) if alt else (96, 90, 74),
                        (nx, 0.0, 0.0), bias=0.55, lit=False)
                 # 霓虹灯条
                 if (i + idx0) % 3 == 0:
                     nc = C_NEON[(i + idx0) // 3 % 2]
-                    r.quad(((x - side * 0.03, 2.56, z + 0.9), (x - side * 0.03, 2.56, z + seg - 1.4),
-                            (x - side * 0.03, 2.68, z + seg - 1.4), (x - side * 0.03, 2.68, z + 0.9)),
+                    r.quad(self._wquad(x - side * 0.03, 2.56, 2.68, z + 0.9, z + seg - 1.4),
                            nc, (nx, 0.0, 0.0), bias=0.55, lit=False)
+
+    # --- 列车：整节车厢是一组互不重叠的平铺面片 ---
+    def _draw_train(self, r, ob, base, z, pitch):
+        """早先用 8 个箱子叠出车厢，箱子的内部面会互相穿出来（腰线顶面糊在车身上）。
+        现在把车壳拆成"色带平铺"的四边形：所有面共面但互不重叠，画家算法怎么排都正确。"""
+        hx = ob.sx * 0.5
+        hz = ob.sz * 0.5
+        y0 = ob.y0
+        y1 = ob.y0 + ob.sy
+        col = ob.color
+        dark = (int(col[0] * 0.70), int(col[1] * 0.70), int(col[2] * 0.70))
+        win = (30, 42, 66)
+        white = (236, 238, 244)
+        roof = (226, 232, 240)
+        lamp = (26, 30, 44)
+
+        cp, sp = math.cos(pitch), math.sin(pitch)
+
+        def P(lx, ly, lz):
+            return (ob.x + lx, base + ly * cp - lz * sp, z + ly * sp + lz * cp)
+
+        nx, nxf = (1.0, 0.0, 0.0), (-1.0, 0.0, 0.0)
+        nf = (0.0, sp, -cp)
+        nb = (0.0, -sp, cp)
+        nt = (0.0, cp, sp)
+        nbt = (0.0, -cp, -sp)
+
+        def band(y_a, y_b, z_a, z_b, c):
+            if y_b - y_a < 1e-4 or z_b - z_a < 1e-4:
+                return
+            r.quad((P(hx, y_a, z_a), P(hx, y_a, z_b), P(hx, y_b, z_b), P(hx, y_b, z_a)), c, nx)
+            r.quad((P(-hx, y_a, z_a), P(-hx, y_a, z_b), P(-hx, y_b, z_b), P(-hx, y_b, z_a)), c, nxf)
+
+        # 侧面竖直色带（车窗带 1.62~2.24 单独铺）
+        for a, b, c in ((y0, 0.50, dark), (0.50, 1.22, col), (1.22, 1.34, white),
+                        (1.34, 1.62, col), (2.24, y1, col)):
+            band(a, b, -hz, hz, c)
+
+        # 车窗带：窗与窗柱沿 z 交替平铺
+        wa, wb = -hz + 0.16, hz - 0.16
+        band(1.62, 2.24, -hz, wa, col)
+        band(1.62, 2.24, wb, hz, col)
+        n = max(2, int((ob.sz - 1.0) / 2.4))
+        seg = max(0.6, (wb - wa) / n)
+        for i in range(n):
+            a = wa + i * seg
+            b = min(a + seg, wb)
+            pw = min(0.15, (b - a) * 0.24)
+            for za, zb, c in ((a, a + pw, col), (a + pw, b - pw, win), (b - pw, b, col)):
+                band(1.62, 2.24, za, zb, c)
+
+        # 前后端面：按色带平铺，车头带灯罩
+        def face(zc, ny, tiles):
+            for xa, xb, ya, yb, c in tiles:
+                r.quad((P(xa, ya, zc), P(xb, ya, zc), P(xb, yb, zc), P(xa, yb, zc)), c, ny)
+
+        common = ((-hx, hx, y0, 0.50, dark), (-hx, hx, 0.50, 0.72, col),
+                  (-hx, hx, 1.20, 1.34, white), (-hx, hx, 1.34, 1.62, col),
+                  (-hx, hx, 1.62, 2.24, win), (-hx, hx, 2.24, y1, col))
+        face(-hz, nf, common + (
+            (-hx, -0.74, 0.72, 1.20, lamp), (-0.74, -0.40, 0.72, 1.20, (255, 238, 176)),
+            (-0.40, 0.40, 0.72, 1.20, lamp), (0.40, 0.74, 0.72, 1.20, (255, 238, 176)),
+            (0.74, hx, 0.72, 1.20, lamp)))
+        face(hz, nb, common + ((-hx, hx, 0.72, 1.20, lamp),))
+
+        # 车顶 / 车底
+        r.quad((P(-hx, y1, -hz), P(hx, y1, -hz), P(hx, y1, hz), P(-hx, y1, hz)), roof, nt)
+        r.quad((P(-hx, y0, -hz), P(hx, y0, -hz), P(hx, y0, hz), P(-hx, y0, hz)), (24, 28, 40), nbt)
 
     # --- 障碍物 ---
     def _draw_obstacles(self, r):
+        tz = self.travel
         for ob in self.obstacles:
-            if ob.z + ob.sz * 0.5 < -12.0 or ob.z - ob.sz * 0.5 > 124.0:
+            z = ob.s - tz
+            hz = ob.sz * 0.5
+            if z + hz < -12.0 or z - hz > 124.0:
                 continue
 
-            # 接地阴影
-            self._soft_shadow(r, ob.x, ob.z, ob.sx * 0.5 + 0.16, ob.sz * 0.5 + 0.16)
+            # 沿坡面俯仰：两端各采样一次地形高度，整个箱体贴着坡走，
+            # 这样列车不会一头扎进地里、一头悬空
+            y_near = track_y(ob.s - hz)
+            y_far = track_y(ob.s + hz)
+            base = (y_near + y_far) * 0.5
+            pitch = math.atan2(y_near - y_far, ob.sz)
 
-            if ob.kind == "train":
-                cy = ob.y0 + ob.sy * 0.5
-                # 底盘
-                r.box(ob.x, 0.16, ob.z, ob.sx + 0.03, 0.32, ob.sz, (26, 30, 44))
-                # 车身
-                r.box(ob.x, cy, ob.z, ob.sx, ob.sy, ob.sz, ob.color)
-                # 车窗带（更宽，避免共面闪烁）
-                r.box(ob.x, 1.92, ob.z, ob.sx + 0.07, 0.62, ob.sz - 0.55, (34, 48, 74))
-                # 车顶
-                r.box(ob.x, ob.y0 + ob.sy + 0.05, ob.z, ob.sx + 0.05, 0.16,
-                      ob.sz - 0.12, (228, 232, 240))
-                # 侧腰线
-                r.box(ob.x, 1.30, ob.z, ob.sx + 0.05, 0.10, ob.sz - 0.2, (245, 245, 250))
-                # 车头灯
-                zf = ob.z - ob.sz * 0.5 - 0.03
-                r.box(ob.x, 0.78, zf, ob.sx - 0.16, 0.46, 0.06, (26, 30, 44))
-                for s in (-1, 1):
-                    r.box(ob.x + s * 0.55, 0.78, zf - 0.03, 0.30, 0.20, 0.07, (255, 238, 176))
+            # 接地阴影
+            self._soft_shadow(r, ob.x, z, ob.sx * 0.5 + 0.16, hz + 0.16)
+
+            mdl = self.models.get(ob.kind)
+            if mdl is not None:
+                r.mesh(mdl, ob.x, base, z, ob.sx, ob.sy, ob.sz,
+                       pitch=pitch, base_color=ob.color)
+            elif ob.kind == "train":
+                self._draw_train(r, ob, base, z, pitch)
             elif ob.kind == "barrier":
-                r.box(ob.x, ob.y0 + ob.sy * 0.5, ob.z, ob.sx, ob.sy, ob.sz, ob.color)
-                r.box(ob.x, 0.30, ob.z, ob.sx + 0.05, 0.20, ob.sz + 0.05, (250, 250, 250))
-                r.box(ob.x, 0.62, ob.z, ob.sx + 0.05, 0.18, ob.sz + 0.05, (208, 62, 62))
-                r.box(ob.x, ob.y0 + ob.sy - 0.04, ob.z, ob.sx + 0.05, 0.12, ob.sz + 0.05,
-                      (252, 208, 122))
-            else:  # bar（需要翻滚通过）
-                for s in (-1, 1):
-                    r.box(ob.x + s * (ob.sx * 0.5 + 0.11), 1.30, ob.z, 0.22, 2.6, 0.26,
-                          (126, 140, 172))
-                r.box(ob.x, ob.y0 + ob.sy * 0.5, ob.z, ob.sx, ob.sy, ob.sz, ob.color)
-                r.box(ob.x, ob.y0 + 0.10, ob.z, ob.sx + 0.05, 0.20, ob.sz + 0.06, (236, 250, 255))
-                r.box(ob.x, ob.y0 + ob.sy - 0.05, ob.z, ob.sx + 0.05, 0.14, ob.sz + 0.06,
-                      (46, 92, 118))
+                cy = base + ob.y0 + ob.sy * 0.5
+                r.box(ob.x, cy, z, ob.sx, ob.sy, ob.sz, ob.color, pitch=pitch)
+                r.box(ob.x, base + 0.30, z, ob.sx + 0.06, 0.20, ob.sz + 0.06,
+                      (250, 250, 250), bias=-0.05, pitch=pitch)
+                r.box(ob.x, base + 0.62, z, ob.sx + 0.06, 0.18, ob.sz + 0.06,
+                      (208, 62, 62), bias=-0.05, pitch=pitch)
+                r.box(ob.x, base + ob.y0 + ob.sy - 0.04, z, ob.sx + 0.06, 0.12, ob.sz + 0.06,
+                      (252, 208, 122), bias=-0.05, pitch=pitch)
+            else:  # bar（要翻滚通过）
+                for side in (-1, 1):
+                    r.box(ob.x + side * (ob.sx * 0.5 + 0.11), base + 1.30, z,
+                          0.22, 2.6, 0.26, (126, 140, 172), pitch=pitch)
+                r.box(ob.x, base + ob.y0 + ob.sy * 0.5, z, ob.sx, ob.sy, ob.sz,
+                      ob.color, pitch=pitch)
+                r.box(ob.x, base + ob.y0 + 0.10, z, ob.sx + 0.06, 0.20, ob.sz + 0.06,
+                      (236, 250, 255), bias=-0.05, pitch=pitch)
+                r.box(ob.x, base + ob.y0 + ob.sy - 0.05, z, ob.sx + 0.06, 0.14, ob.sz + 0.06,
+                      (46, 92, 118), bias=-0.05, pitch=pitch)
 
     # --- 金币 ---
     def _draw_coins(self, r):
+        tz = self.travel
         for c in self.coin_list:
-            if c.z < -3.0 or c.z > 116.0:
+            z = c.s - tz
+            if z < -3.0 or z > 116.0:
                 continue
+            y = track_y(c.s) + c.y
             sp = abs(math.cos(c.spin + self.time * 4.2))
             rx = 0.34 * (0.14 + 0.86 * sp)
-            r.disc(c.x, c.y, c.z, rx, 0.34, (168, 118, 18), 10, bias=0.02)
-            r.disc(c.x, c.y, c.z, rx * 0.92, 0.31, C_GOLD, 10, bias=0.0)
+            if z > 46.0:      # 远处的金币只画一层，三层细节根本看不出来
+                r.disc(c.x, y, z, rx, 0.34, C_GOLD, 6, bias=0.0)
+                continue
+            r.disc(c.x, y, z, rx, 0.34, (168, 118, 18), 10, bias=0.02)
+            r.disc(c.x, y, z, rx * 0.92, 0.31, C_GOLD, 10, bias=0.0)
             if sp > 0.30:
-                r.disc(c.x, c.y, c.z, rx * 0.48, 0.155, C_GOLD2, 8, bias=-0.03)
+                r.disc(c.x, y, z, rx * 0.48, 0.155, C_GOLD2, 8, bias=-0.03)
 
     # --- 柔和地面阴影（三层叠出渐变感）---
     def _soft_shadow(self, r, x, z, hx, hz):
@@ -903,9 +1308,8 @@ class Game:
                              (0.42, (25, 29, 40), 1.86)):
             a = hx * k
             b = hz * k
-            r.quad(((x - a, 0.015, z - b), (x + a, 0.015, z - b),
-                    (x + a, 0.015, z + b), (x - a, 0.015, z + b)),
-                   col, (0.0, 1.0, 0.0), bias=bias, lit=False)
+            r.quad(self._gquad(x - a, x + a, z - b, z + b, 0.015),
+                   col, (0.0, 1.0, 0.0), bias=bias, lit=False, cull=False)
 
     # --- 玩家阴影 ---
     def _draw_shadow(self, r):
@@ -916,7 +1320,22 @@ class Game:
     # --- 角色 ---
     def _draw_player(self, r):
         p = self.player
-        x, y = p.x, p.y
+        mdl = self.models.get("player")
+        if mdl is not None:
+            pitch = -math.atan(track_slope(self.travel)) * 0.85
+            bob = math.sin(p.phase) * 0.035 if p.y <= 0.01 else 0.0
+            # 模型没有骨骼，用整体摇摆 + 上下颠来代替跑步动作
+            sway = math.sin(p.phase * 0.5) * 0.08 if p.y <= 0.01 else 0.0
+            # yaw=π：模型按"正面朝 -Z"导出，而角色是背对相机的
+            r.mesh(mdl, p.x + clamp(p.tilt * 0.35, -0.18, 0.18),
+                   track_y(self.travel) + p.y + bob, 0.0,
+                   0.86, 1.90, 0.60, yaw=math.pi + sway, pitch=pitch)
+            return
+        x = p.x
+        # 站在地形上，并按坡度做整体俯仰（人随坡面倾斜，不会出现悬空的脚）
+        y = track_y(self.travel) + p.y
+        pitch = -math.atan(track_slope(self.travel)) * 0.85
+        cp, sp = math.cos(pitch), math.sin(pitch)
         lean = clamp(p.tilt * 0.35, -0.18, 0.18)
 
         if p.rolling > 0.0:
@@ -957,7 +1376,9 @@ class Game:
             )
 
         for ox, cy, cz, sx, sy, sz, col in parts:
-            r.box(x + ox + lean, y + cy, cz, sx, sy, sz, col)
+            ry = cy * cp - cz * sp
+            rz = cy * sp + cz * cp
+            r.box(x + ox + lean, y + ry, rz, sx, sy, sz, col, pitch=pitch)
 
     # --- 粒子 / 闪光 ---
     def _draw_particles(self):
@@ -965,8 +1386,9 @@ class Game:
             return
         cam = self.cam
         surf = self.screen
+        tz = self.travel
         for pt in self.particles:
-            c = cam.to_cam((pt[0], pt[1], pt[2]))
+            c = cam.to_cam((pt[0], track_y(tz + pt[2]) + pt[1], pt[2]))
             if c[2] < NEAR:
                 continue
             sx = WIDTH * 0.5 + FOCAL * c[0] / c[2]
@@ -1028,6 +1450,12 @@ class Game:
         self._text(f"{self.speed * 3.6:.0f} km/h", self.f_label, (120, 140, 176),
                    (bx + 190, by - 8))
 
+        if self.toast_t > 0.0 and self.toast:
+            a = min(1.0, self.toast_t / 0.6)
+            self._text(self.toast, self.f_label,
+                       mix((70, 76, 92), (216, 236, 226), a),
+                       (WIDTH // 2, 140), "center")
+
         if self.state == "paused":
             self._text(T("暂停中", "PAUSED"), self.f_big, (230, 240, 255),
                        (WIDTH // 2, HEIGHT // 2), "center")
@@ -1047,11 +1475,18 @@ class Game:
         self._text(T("按 空格 开始", "PRESS  SPACE  TO  START"), self.f_mid, col,
                    (WIDTH // 2, cy + 150), "center")
 
-        hint = T("← → 换道     ↑ 跳跃     ↓ 翻滚     P 暂停",
-                 "A/D or ARROWS  switch lanes     SPACE  jump     S  roll")
+        hint = T("← → 换道     ↑ 跳跃     ↓ 翻滚     P 暂停     F2 导入模型",
+                 "A/D or ARROWS  lanes     SPACE  jump     S  roll     F2  import model")
         self._text(hint, self.f_small, (146, 164, 198), (WIDTH // 2, cy + 208), "center")
         self._text(T("最高分 " + str(self.best), "BEST  " + str(self.best)), self.f_label,
                    (110, 128, 164), (WIDTH // 2, cy + 244), "center")
+
+        if self.model_notes:
+            self._text(T("自定义模型：" if self.models else "模型加载失败：",
+                         "MODELS  " if self.models else "MODEL ERROR  ")
+                       + "  ".join(self.model_notes),
+                       self.f_label, (96, 158, 138) if self.models else (196, 108, 96),
+                       (WIDTH // 2, cy + 282), "center")
 
     def _draw_gameover(self):
         a = int(min(1.0, self.dead_t * 3.2) * 200)
@@ -1077,6 +1512,43 @@ class Game:
             self._text(T("按 R 重新开始", "PRESS  R  TO  RETRY"), self.f_mid, col,
                        (WIDTH // 2, cy + 100), "center")
 
+    # ---------------- 运行时导入模型 ----------------
+    def _import_model(self):
+        """弹系统文件对话框选一个 .obj，按文件名决定替换哪个槽位。"""
+        path = ""
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                root.attributes("-topmost", True)
+            except Exception:
+                pass
+            path = filedialog.askopenfilename(
+                parent=root, title="选择 OBJ 模型（文件名决定槽位：train/barrier/bar/player）",
+                filetypes=[("Wavefront OBJ", "*.obj"), ("所有文件", "*.*")])
+            root.destroy()
+        except Exception as e:
+            self.toast = T("无法打开文件对话框：", "dialog failed: ") + str(e)
+            self.toast_t = 4.0
+            return
+
+        if not path:
+            return
+        slot = os.path.splitext(os.path.basename(path))[0].strip().lower()
+        if slot not in ("train", "barrier", "bar", "player"):
+            slot = "train"
+        try:
+            m = load_obj(path, slot)
+            self.models[slot] = m
+            self.toast = T("已载入 %s → %s（%d 面）" % (os.path.basename(path), slot, m.tris),
+                           "loaded %s -> %s (%d tris)" % (os.path.basename(path), slot, m.tris))
+        except Exception as e:
+            self.toast = T("载入失败：", "load failed: ") + str(e)
+        self.toast_t = 4.0
+        print("[models]", self.toast)
+
     # ---------------- 输入 ----------------
     def handle_event(self, e):
         if e.type == pygame.QUIT:
@@ -1087,6 +1559,9 @@ class Game:
 
         if k == pygame.K_ESCAPE:
             return False
+        if k == pygame.K_F2:
+            self._import_model()
+            return True
 
         if self.state == "menu":
             if k in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_UP, pygame.K_w):

@@ -1,0 +1,34 @@
+newmtl skin
+Kd 1.000 0.847 0.741
+newmtl hair
+Kd 0.553 0.400 0.267
+newmtl hair_dark
+Kd 0.361 0.251 0.157
+newmtl ear
+Kd 0.451 0.318 0.204
+newmtl cap
+Kd 0.243 0.263 0.502
+newmtl capband
+Kd 0.902 0.898 0.871
+newmtl ribbon
+Kd 0.910 0.549 0.659
+newmtl blouse
+Kd 0.953 0.941 0.902
+newmtl corset
+Kd 0.761 0.290 0.267
+newmtl skirt
+Kd 0.157 0.204 0.400
+newmtl sock
+Kd 0.780 0.267 0.239
+newmtl boot
+Kd 0.290 0.212 0.153
+newmtl eye
+Kd 0.949 0.757 0.302
+newmtl pupil
+Kd 0.196 0.157 0.180
+newmtl white
+Kd 0.961 0.949 0.929
+newmtl bead_red
+Kd 0.851 0.251 0.220
+newmtl bead_blue
+Kd 0.102 0.553 0.796

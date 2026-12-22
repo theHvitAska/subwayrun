@@ -1,0 +1,13 @@
+# 示例列车的材质表（Kd = 漫反射颜色，0~1）
+newmtl body
+Kd 0.851 0.384 0.169
+newmtl glass
+Kd 0.110 0.157 0.243
+newmtl dark
+Kd 0.118 0.133 0.165
+newmtl roof
+Kd 0.847 0.867 0.898
+newmtl lamp
+Kd 1.000 0.906 0.647
+newmtl tail
+Kd 0.753 0.224 0.169
