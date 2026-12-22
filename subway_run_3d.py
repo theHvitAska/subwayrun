@@ -21,7 +21,12 @@
     ↓ / S        翻滚（空中按 = 快速下坠）
     P            暂停
     R            重新开始
+    M            开关音效
+    F2           运行时导入 OBJ 模型
     ESC          退出
+
+道具：磁铁吸币 / 滑板免撞一次 / 双倍得分 / 喷气背包
+连击：每 8 枚金币提升一级倍率，最高 x6，与双倍道具相乘
 """
 
 import json
@@ -66,6 +71,15 @@ GRAVITY = 42.0
 JUMP_V = 14.2
 LANE_SPEED = 17.0                 # 换道插值速度
 ROLL_TIME = 0.55
+
+# 道具与连击
+POWER_TIME = {"magnet": 7.0, "board": 9.0, "x2": 9.0, "jetpack": 6.0}
+JET_Y = 3.15                       # 喷气背包巡航高度
+COMBO_STEP = 8                     # 每 8 枚金币提升一级连击倍率
+COMBO_MAX = 5                      # 连击倍率上限 x6（再乘双倍道具）
+COMBO_TIMEOUT = 4.0                # 多久不吃币就断连
+PICKUP_CHANCE = 0.24               # 每组障碍附带道具的概率
+MAGNET_RANGE = 17.0                # 磁铁吸附距离
 
 SPEED_BASE, SPEED_MAX = 17.0, 37.0
 
@@ -117,8 +131,24 @@ C_LINE = (146, 162, 198)
 WALL_A = (74, 82, 108)
 WALL_B = (64, 71, 95)
 C_NEON = ((86, 224, 240), (240, 112, 192))
+ZONES = (
+    ((74, 82, 108), (64, 71, 95)),    # 隧道段：冷蓝
+    ((62, 86, 84), (52, 74, 72)),     # 检修段：偏绿
+    ((92, 72, 88), (78, 62, 76)),     # 商业段：偏紫
+)
+AD_COLORS = ((196, 88, 72), (64, 132, 196), (222, 168, 70), (92, 168, 128))
 C_GOLD = (255, 198, 60)
 C_GOLD2 = (255, 232, 150)
+PICKUP_COLOR = {
+    "magnet": (244, 78, 92),
+    "board": (86, 222, 232),
+    "x2": (184, 116, 248),
+    "jetpack": (255, 158, 68),
+}
+PICKUP_NAME = {
+    "magnet": ("磁铁", "MAGNET"), "board": ("滑板", "BOARD"),
+    "x2": ("双倍得分", "2X SCORE"), "jetpack": ("喷气背包", "JETPACK"),
+}
 
 TRAIN_COLORS = ((198, 66, 74), (58, 132, 198), (232, 148, 52), (86, 168, 128))
 
@@ -638,6 +668,67 @@ def T(cn_text, en_text):
 
 
 # ---------------------------------------------------------------------------
+# 程序化音效：不引入任何外部音频文件；音频不可用时静默降级
+# ---------------------------------------------------------------------------
+class SoundBank:
+    RATE = 22050
+
+    def __init__(self, enabled=True):
+        self.enabled = bool(enabled)
+        self.ok = False
+        self.sounds = {}
+        try:
+            if pygame.mixer.get_init() is None:
+                pygame.mixer.init(frequency=self.RATE, size=-8, channels=1, buffer=256)
+            self.ok = pygame.mixer.get_init() is not None
+        except Exception:
+            self.ok = False
+        if self.ok:
+            spec = {
+                "coin": (880, 1320, 0.09, 0.0),
+                "power": (420, 1180, 0.26, 0.0),
+                "jump": (260, 480, 0.10, 0.0),
+                "roll": (210, 110, 0.12, 0.0),
+                "crash": (190, 45, 0.34, 0.75),
+                "board": (640, 280, 0.18, 0.0),
+            }
+            for name, (f0, f1, dur, noise) in spec.items():
+                try:
+                    self.sounds[name] = pygame.mixer.Sound(buffer=self._wave(f0, f1, dur, noise))
+                except Exception:
+                    self.ok = False
+                    break
+
+    def _wave(self, f0, f1, dur, noise=0.0):
+        n = int(self.RATE * dur)
+        buf = bytearray(n)
+        for i in range(n):
+            u = i / max(1, n - 1)
+            f = f0 + (f1 - f0) * u
+            env = (1.0 - u) ** 1.4
+            if noise:
+                v = random.uniform(-1.0, 1.0) * noise * env
+            else:
+                v = math.sin(2.0 * math.pi * f * (i / self.RATE)) * env
+            buf[i] = max(0, min(255, 128 + int(105 * v)))
+        return bytes(buf)
+
+    def play(self, name):
+        if not (self.enabled and self.ok):
+            return
+        snd = self.sounds.get(name)
+        if snd is not None:
+            try:
+                snd.play()
+            except Exception:
+                pass
+
+    def toggle(self):
+        self.enabled = not self.enabled
+        return self.enabled
+
+
+# ---------------------------------------------------------------------------
 # 游戏对象
 # ---------------------------------------------------------------------------
 class Obstacle:
@@ -669,6 +760,19 @@ class Coin:
         self.spin = random.uniform(0.0, 6.28)
 
 
+class Pickup:
+    """赛道上的道具：s 是里程，y 是相对路面的高度。"""
+
+    __slots__ = ("kind", "x", "y", "s", "spin")
+
+    def __init__(self, kind, lane_x, s, y=1.25):
+        self.kind = kind
+        self.x = lane_x
+        self.y = y
+        self.s = s
+        self.spin = random.uniform(0.0, 6.28)
+
+
 class Player:
     def __init__(self):
         self.reset()
@@ -683,19 +787,27 @@ class Player:
         self.phase = 0.0
         self.tilt = 0.0
         self.just_landed = False
+        self.flying = False
 
     @property
     def height(self):
         return ROLL_H if self.rolling > 0.0 else PLAYER_H
 
-    def update(self, dt, speed):
+    def update(self, dt, speed, flying=False):
+        self.flying = flying
         # 换道：指数平滑，帧率无关
         k = 1.0 - math.exp(-LANE_SPEED * dt)
         self.x += (self.target_x - self.x) * k
         self.tilt = clamp((self.target_x - self.x) * 0.32, -0.5, 0.5)
 
+        # 喷气背包：悬浮在固定高度，不受重力影响
+        if flying:
+            self.y += (JET_Y - self.y) * (1.0 - math.exp(-7.0 * dt))
+            self.vy = 0.0
+            self.rolling = 0.0
+            self.just_landed = False
         # 跳跃
-        if self.y > 0.0 or self.vy != 0.0:
+        elif self.y > 0.0 or self.vy != 0.0:
             self.vy -= GRAVITY * dt
             self.y += self.vy * dt
             self.just_landed = False
@@ -760,7 +872,8 @@ class Game:
         for note in model_notes:
             print("[models]", note)
 
-        self.best = self._load_best()
+        self.best, self.sound_on, self.tutorial_done = self._load_save()
+        self.sound = SoundBank(self.sound_on)
         self.player = Player()
         self.reset()
         self.running = True
@@ -769,17 +882,22 @@ class Game:
     def _best_path(self):
         return os.path.join(os.path.expanduser("~"), ".subway_run_3d.json")
 
-    def _load_best(self):
+    def _load_save(self):
         try:
             with open(self._best_path(), "r", encoding="utf-8") as f:
-                return int(json.load(f).get("best", 0))
+                d = json.load(f)
+            return int(d.get("best", 0)), bool(d.get("sound", True)), bool(d.get("tutorial", False))
         except Exception:
-            return 0
+            return 0, True, False
+
+    def _load_best(self):
+        return self._load_save()[0]
 
     def _save_best(self):
         try:
             with open(self._best_path(), "w", encoding="utf-8") as f:
-                json.dump({"best": self.best}, f)
+                json.dump({"best": self.best, "sound": self.sound_on,
+                           "tutorial": self.tutorial_done}, f)
         except Exception:
             pass
 
@@ -806,6 +924,14 @@ class Game:
         self.new_record = False
         self.toast = ""
         self.toast_t = 0.0
+        self.pickups = []
+        self.power = {k: 0.0 for k in POWER_TIME}
+        self.invuln = 0.0
+        self.combo = 0
+        self.combo_t = 0.0
+        self.hint = ""
+        self.hint_t = 0.0
+        self.hint_stage = 0
 
     def start(self):
         self.reset()
@@ -814,7 +940,26 @@ class Game:
         self.spawn_pattern(76.0)
         self.next_spawn = SPAWN_Z + random.uniform(28.0, 36.0)
 
+    @property
+    def multiplier(self):
+        combo_mult = 1 + min(COMBO_MAX, self.combo // COMBO_STEP)
+        return combo_mult * (2 if self.power.get("x2", 0.0) > 0.0 else 1)
+
+    @property
+    def current_score(self):
+        m = self.multiplier
+        return int(self.dist) * m + self.coins * 10 * m
+
     # ---------------- 关卡生成 ----------------
+    def _free_lanes(self, s):
+        busy = set()
+        for ob in self.obstacles:
+            if abs(ob.s - s) < 7.0:
+                for i, lx in enumerate(LANES):
+                    if abs(ob.x - lx) < 0.3:
+                        busy.add(i)
+        return [i for i in range(3) if i not in busy]
+
     def add_train(self, lane, s):
         self.obstacles.append(Obstacle(
             "train", LANES[lane], 0.12, s, 2.06, 2.5,
@@ -869,6 +1014,16 @@ class Game:
         else:
             self.coin_line(random.choice(lanes), s, 6)
 
+        # 道具放在障碍前方 10 米的空道上，避免一捡起来就撞车
+        if random.random() < PICKUP_CHANCE:
+            for offset in (-10.0, 12.0, -16.0):
+                free = self._free_lanes(s + offset)
+                if free:
+                    kind = random.choice(("magnet", "board", "x2", "jetpack"))
+                    self.pickups.append(
+                        Pickup(kind, LANES[random.choice(free)], s + offset))
+                    break
+
     # ---------------- 世界推进 ----------------
     def scroll(self, dt):
         d = self.speed * dt
@@ -881,6 +1036,8 @@ class Game:
             self.obstacles = [o for o in self.obstacles if o.s + o.sz * 0.5 > kill]
         if self.coin_list:
             self.coin_list = [c for c in self.coin_list if c.s > kill - 4.0]
+        if self.pickups:
+            self.pickups = [pk for pk in self.pickups if pk.s > kill]
 
         self.next_spawn -= d
         if self.next_spawn <= SPAWN_Z:
@@ -897,6 +1054,8 @@ class Game:
             self.shake = max(0.0, self.shake - dt * 2.6)
         if self.toast_t > 0.0:
             self.toast_t = max(0.0, self.toast_t - dt)
+        if self.hint_t > 0.0:
+            self.hint_t = max(0.0, self.hint_t - dt)
 
         if self.state == "menu":
             self.speed = 11.0
@@ -914,7 +1073,36 @@ class Game:
 
         # --- playing ---
         self.scroll(dt)
-        self.player.update(dt, self.speed)
+
+        for k in self.power:
+            if self.power[k] > 0.0:
+                self.power[k] = max(0.0, self.power[k] - dt)
+        if self.invuln > 0.0:
+            self.invuln = max(0.0, self.invuln - dt)
+        if self.combo_t > 0.0:
+            self.combo_t = max(0.0, self.combo_t - dt)
+            if self.combo_t <= 0.0 and self.combo > 0:
+                self.combo = 0
+
+        if not self.tutorial_done:
+            tips = ((25.0, T("← → 换道，避开列车", "LEFT/RIGHT to dodge trains")),
+                    (55.0, T("↑ 跳过矮栏", "UP to jump over hurdles")),
+                    (95.0, T("↓ 翻滚钻过横杆", "DOWN to slide under bars")))
+            if self.hint_stage < len(tips) and self.dist >= tips[self.hint_stage][0]:
+                self.hint, self.hint_t = tips[self.hint_stage][1], 3.4
+                self.hint_stage += 1
+
+        flying = self.power["jetpack"] > 0.0
+        self.player.update(dt, self.speed, flying)
+        if self.power["magnet"] > 0.0:
+            k = min(1.0, dt * 5.5)
+            for c in self.coin_list:
+                dz = c.s - self.travel
+                if 0.0 < dz < MAGNET_RANGE and abs(c.x - self.player.x) < 3.2:
+                    c.x += (self.player.x - c.x) * k
+                    c.y += (self.player.y + 0.9 - c.y) * k
+                    # 线圈把金币拉到身前一点点，而不是直接甩到身后导致收不到
+                    c.s += (self.travel + 0.55 - c.s) * min(1.0, dt * 3.2)
         if self.player.just_landed:
             for _ in range(7):
                 self.particles.append([
@@ -925,6 +1113,7 @@ class Game:
                     random.uniform(0.22, 0.42), (150, 168, 200),
                 ])
         self._check_collisions(dt)
+        self.score = self.current_score
         self._update_particles(dt)
         self._update_camera(dt)
 
@@ -965,31 +1154,80 @@ class Game:
         py0, py1 = p.y, p.y + p.height
         pz0, pz1 = ps - 0.45 - sweep, ps + 0.45 + sweep
 
+        flying = self.power["jetpack"] > 0.0
         for ob in self.obstacles:
             if abs(ob.s - ps) > ob.sz * 0.5 + 3.0:
                 continue
             ox0, ox1 = ob.x - ob.sx * 0.5, ob.x + ob.sx * 0.5
             oy0, oy1 = ob.y0, ob.y0 + ob.sy
             oz0, oz1 = ob.s - ob.sz * 0.5, ob.s + ob.sz * 0.5
-            if px1 > ox0 and px0 < ox1 and py1 > oy0 and py0 < oy1 and pz1 > oz0 and pz0 < oz1:
-                self._die(ob)
-                return
+            if not (px1 > ox0 and px0 < ox1 and py1 > oy0 and py0 < oy1 and pz1 > oz0 and pz0 < oz1):
+                continue
+            if flying or self.invuln > 0.0:
+                continue
+            if self.power["board"] > 0.0:
+                self.power["board"] = 0.0
+                self.invuln = 1.3
+                ob.s = -1.0e6
+                self.shake = 0.75
+                self.flash = 0.5
+                self.sound.play("board")
+                self.toast = T("滑板挡下了一次撞击！", "Hoverboard saved you!")
+                self.toast_t = 1.8
+                for _ in range(18):
+                    self.particles.append([
+                        p.x + random.uniform(-0.5, 0.5), p.y + random.uniform(0.1, 0.9), -0.2,
+                        random.uniform(-4, 4), random.uniform(1, 6), random.uniform(-2, 2),
+                        random.uniform(0.25, 0.6), (110, 232, 240),
+                    ])
+                continue
+            self._die(ob)
+            return
 
+        reach = 1.45 if flying else 0.68
+        low = p.y - (2.8 if flying else 0.4)
+        high = p.y + p.height + 0.6
         for c in self.coin_list:
-            if ps - 1.2 < c.s < ps + 1.2 and abs(c.x - p.x) < 0.68 and (p.y - 0.4) < c.y < (p.y + p.height + 0.4):
+            if ps - 1.2 < c.s < ps + 1.2 and abs(c.x - p.x) < reach and low < c.y < high:
                 self._burst(c.x, c.y, c.s - ps)
                 c.s = -1.0e9
                 self.coins += 1
-                self.score += 10
-                self.flash = 0.42
+                self.combo += 1
+                self.combo_t = COMBO_TIMEOUT
+                self.score = self.current_score
+                self.flash = 0.30
+                self.sound.play("coin")
         if self.coin_list:
             self.coin_list = [c for c in self.coin_list if c.s > -1.0e8]
+
+        for pk in self.pickups:
+            dz = pk.s - ps
+            if -1.0 < dz < 1.4 and abs(pk.x - p.x) < 0.8 and low - 0.3 < pk.y < (p.y + 2.1):
+                pk.s = -1.0e6
+                self._apply_power(pk.kind)
+        if self.pickups:
+            self.pickups = [pk for pk in self.pickups if pk.s > -1.0e8]
+
+    def _apply_power(self, kind):
+        self.power[kind] = POWER_TIME[kind]
+        self.flash = 0.6
+        self.sound.play("power")
+        cn, en = PICKUP_NAME[kind]
+        self.toast = T("获得 " + cn, "GOT " + en)
+        self.toast_t = 1.7
+        self._burst(self.player.x, track_y(self.travel) + 1.2, 0.0)
 
     def _die(self, ob):
         self.state = "dead"
         self.dead_t = 0.0
         self.shake = 1.0
-        self.score = int(self.dist) + self.coins * 10
+        self.score = self.current_score
+        self.combo = 0
+        self.hint_t = 0.0
+        if not self.tutorial_done:
+            self.tutorial_done = True
+            self._save_best()
+        self.sound.play("crash")
         self.new_record = self.score > self.best
         if self.new_record:
             self.best = self.score
@@ -1062,8 +1300,10 @@ class Game:
         self._draw_ground(r)
         self._draw_walls(r)
         self._draw_coins(r)
+        self._draw_pickups(r)
         self._draw_obstacles(r)
         self._draw_shadow(r)
+        self._draw_power_visuals(r)
         self._draw_player(r)
         r.flush()
 
@@ -1149,7 +1389,11 @@ class Game:
                 if z > 168.0:
                     break
                 alt = (i + idx0) % 2 == 0
-                c = WALL_A if alt else WALL_B
+                zone = int((self.travel + z) / 260.0) % len(ZONES)
+                c = ZONES[zone][0 if alt else 1]
+                # 每 9 格换一整块广告墙板：平铺替换而不是贴片，避免共面闪烁
+                if z < 72.0 and (i + idx0) % 9 == 0:
+                    c = AD_COLORS[(i + idx0) // 9 % len(AD_COLORS)]
                 r.quad(self._wquad(x, 0.45, 3.6, z, z + seg),
                        c, (nx, 0.0, 0.0), bias=0.6)
                 if z > 72.0:      # 远处只保留主墙面，细节已不足一像素
@@ -1301,6 +1545,61 @@ class Game:
             if sp > 0.30:
                 r.disc(c.x, y, z, rx * 0.48, 0.155, C_GOLD2, 8, bias=-0.03)
 
+    # --- 赛道道具 ---
+    def _draw_pickups(self, r):
+        tz = self.travel
+        for pk in self.pickups:
+            z = pk.s - tz
+            if z < -3.0 or z > 116.0:
+                continue
+            y = track_y(pk.s) + pk.y + 0.10 * math.sin(self.time * 3.0 + pk.spin)
+            sp = abs(math.cos(pk.spin + self.time * 3.0))
+            rx = 0.40 * (0.20 + 0.80 * sp)
+            col = PICKUP_COLOR[pk.kind]
+            dark = tuple(int(v * 0.48) for v in col)
+            r.disc(pk.x, y, z, rx, 0.40, dark, 10, bias=0.03)
+            r.disc(pk.x, y, z, rx * 0.92, 0.36, col, 10, bias=0.0)
+            if pk.kind == "x2":
+                r.disc(pk.x, y, z, rx * 0.42, 0.16, (255, 240, 180), 8, bias=-0.05)
+            else:
+                r.disc(pk.x, y, z, rx * 0.34, 0.13, (255, 255, 255), 8, bias=-0.05)
+            if pk.kind == "board" and z < 40.0:
+                r.box(pk.x, y - 0.46, z, 0.78, 0.07, 0.34, col, bias=-0.05)
+            elif pk.kind == "jetpack" and z < 40.0:
+                r.box(pk.x, y - 0.44, z, 0.22, 0.30, 0.16, (220, 230, 240), bias=-0.05)
+
+    # --- 道具的地面/角色表现 ---
+    def _draw_power_visuals(self, r):
+        p = self.player
+        gy = track_y(self.travel)
+        pitch = -math.atan(track_slope(self.travel)) * 0.85
+
+        # 滑板：贴在脚下的扁平板
+        if self.power["board"] > 0.0:
+            by = gy + p.y + 0.05
+            r.box(p.x, by, 0.0, 0.98, 0.09, 0.54, (36, 154, 174), pitch=pitch)
+            r.box(p.x, by + 0.06, 0.0, 0.82, 0.04, 0.42, (132, 238, 248), bias=-0.04, pitch=pitch)
+
+        # 磁铁：脚下一圈红色地面光环
+        if self.power["magnet"] > 0.0:
+            n = 12
+            for i in range(n):
+                a0 = 2.0 * math.pi * i / n
+                a1 = 2.0 * math.pi * (i + 1) / n
+                r.quad(self._gquad(p.x + 1.20 * math.cos(a0), p.x + 1.20 * math.cos(a1),
+                                   -0.20 + 1.20 * math.sin(a0), -0.20 + 1.20 * math.sin(a1), 0.022),
+                       (232, 76, 88), (0.0, 1.0, 0.0), bias=1.84, lit=False, cull=False)
+
+        # 喷气背包：背后的尾焰
+        if self.power["jetpack"] > 0.0:
+            # 尾焰放在角色背后偏外，避免被模型和尾巴挡住
+            f = 0.7 + 0.3 * math.sin(self.time * 22.0)
+            for sx in (-1, 1):
+                r.box(p.x + sx * 0.34, gy + p.y + 0.46, -0.46,
+                      0.18, 0.44 + 0.18 * f, 0.16, (255, 138, 46), bias=-0.09)
+                r.box(p.x + sx * 0.34, gy + p.y + 0.30, -0.52,
+                      0.10, 0.20 + 0.10 * f, 0.10, (255, 232, 170), bias=-0.12)
+
     # --- 柔和地面阴影（三层叠出渐变感）---
     def _soft_shadow(self, r, x, z, hx, hz):
         for k, col, bias in ((1.00, (38, 43, 57), 1.90),
@@ -1427,12 +1726,20 @@ class Game:
             self._draw_gameover()
             return
 
-        score = int(self.dist) + self.coins * 10
+        score = self.score
+        mult = self.multiplier
 
         self._text(T("分数", "SCORE"), self.f_label, (128, 148, 184), (36, 24))
         self._text(f"{score:06d}", self.f_score, (245, 250, 255), (32, 44))
         self._text(T("最高", "BEST") + f"  {self.best}", self.f_label,
                    (128, 148, 184), (36, 104))
+        if mult > 1:
+            pulse = 0.5 + 0.5 * math.sin(self.time * 5.0)
+            col = mix((255, 190, 80), (255, 246, 190), pulse)
+            self._text(f"x{mult}", self.f_mid, col, (232, 30))
+        if self.combo > 0:
+            self._text(T("连击", "COMBO") + f"  {self.combo}", self.f_label,
+                       (196, 172, 120), (36, 132))
 
         # 金币
         cx = WIDTH - 132
@@ -1440,6 +1747,31 @@ class Game:
         pygame.draw.circle(self.screen, C_GOLD, (cx, 52), 15)
         pygame.draw.circle(self.screen, C_GOLD2, (cx, 52), 7)
         self._text(str(self.coins), self.f_mid, (255, 240, 190), (cx + 28, 34))
+
+        # 道具倒计时
+        py = 86
+        for k in ("magnet", "board", "x2", "jetpack"):
+            left = self.power[k]
+            if left <= 0.0:
+                continue
+            col = PICKUP_COLOR[k]
+            pygame.draw.circle(self.screen, tuple(int(v * 0.45) for v in col), (cx + 2, py + 8), 11)
+            pygame.draw.circle(self.screen, col, (cx + 2, py + 8), 9)
+            label = {"magnet": "M", "board": "B", "x2": "2", "jetpack": "J"}[k]
+            self._text(label, self.f_label, (18, 22, 30), (cx + 2, py + 8), "center", shadow=False)
+            ratio = clamp(left / POWER_TIME[k], 0.0, 1.0)
+            pygame.draw.rect(self.screen, (32, 40, 54), (cx + 20, py + 3, 74, 9), border_radius=4)
+            pygame.draw.rect(self.screen, col, (cx + 20, py + 3, int(74 * ratio), 9), border_radius=4)
+            py += 27
+
+        # 首次运行的操作提示
+        if self.hint_t > 0.0 and self.hint:
+            a = min(1.0, self.hint_t / 0.8)
+            panel = pygame.Surface((440, 46), pygame.SRCALPHA)
+            panel.fill((8, 12, 20, int(170 * a)))
+            self.screen.blit(panel, (WIDTH // 2 - 220, HEIGHT - 116))
+            self._text(self.hint, self.f_small, mix((90, 100, 120), (240, 246, 255), a),
+                       (WIDTH // 2, HEIGHT - 104), "center")
 
         # 速度条
         bx, by = 36, HEIGHT - 46
@@ -1449,6 +1781,9 @@ class Game:
             pygame.draw.rect(self.screen, (92, 200, 240), (bx, by, w, 8), border_radius=4)
         self._text(f"{self.speed * 3.6:.0f} km/h", self.f_label, (120, 140, 176),
                    (bx + 190, by - 8))
+        self._text(T("音效 M:", "SOUND M:") + ("ON" if self.sound.enabled else "OFF"),
+                   self.f_label, (110, 130, 160) if self.sound.enabled else (150, 96, 96),
+                   (WIDTH - 132, by - 8))
 
         if self.toast_t > 0.0 and self.toast:
             a = min(1.0, self.toast_t / 0.6)
@@ -1461,6 +1796,9 @@ class Game:
                        (WIDTH // 2, HEIGHT // 2), "center")
             self._text(T("按 P 继续", "press P to resume"), self.f_small,
                        (150, 168, 200), (WIDTH // 2, HEIGHT // 2 + 58), "center")
+            self._text(T("道具：磁铁吸币 · 滑板免撞一次 · 双倍分 · 喷气背包",
+                         "Magnet · Hoverboard · 2X score · Jetpack"), self.f_small,
+                       (120, 142, 176), (WIDTH // 2, HEIGHT // 2 + 104), "center")
 
     def _draw_menu(self):
         self.screen.blit(self.overlay, (0, 0))
@@ -1475,8 +1813,8 @@ class Game:
         self._text(T("按 空格 开始", "PRESS  SPACE  TO  START"), self.f_mid, col,
                    (WIDTH // 2, cy + 150), "center")
 
-        hint = T("← → 换道     ↑ 跳跃     ↓ 翻滚     P 暂停     F2 导入模型",
-                 "A/D or ARROWS  lanes     SPACE  jump     S  roll     F2  import model")
+        hint = T("← → 换道     ↑ 跳跃     ↓ 翻滚     P 暂停     M 音效     F2 导入模型",
+                 "A/D  lanes     SPACE  jump     S  roll     P  pause     M  sound     F2  import")
         self._text(hint, self.f_small, (146, 164, 198), (WIDTH // 2, cy + 208), "center")
         self._text(T("最高分 " + str(self.best), "BEST  " + str(self.best)), self.f_label,
                    (110, 128, 164), (WIDTH // 2, cy + 244), "center")
@@ -1562,6 +1900,13 @@ class Game:
         if k == pygame.K_F2:
             self._import_model()
             return True
+        if k == pygame.K_m:
+            on = self.sound.toggle()
+            self.sound_on = on
+            self._save_best()
+            self.toast = T("音效已开启", "Sound on") if on else T("音效已关闭", "Sound off")
+            self.toast_t = 1.5
+            return True
 
         if self.state == "menu":
             if k in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_UP, pygame.K_w):
@@ -1573,8 +1918,10 @@ class Game:
                 self.player.move(1)
             elif k in (pygame.K_UP, pygame.K_w, pygame.K_SPACE):
                 self.player.jump()
+                self.sound.play("jump")
             elif k in (pygame.K_DOWN, pygame.K_s):
                 self.player.roll()
+                self.sound.play("roll")
             elif k == pygame.K_p:
                 self.state = "paused"
         elif self.state == "paused":
