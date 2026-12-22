@@ -27,7 +27,7 @@
 
 道具：磁铁吸币 / 滑板免撞一次 / 双倍得分 / 喷气背包
 连击：每 8 枚金币提升一级倍率，最高 x6，与双倍道具相乘
-坡道：沿坡道跑上车厢入口，车厢内安全；列车车头朝玩家迎面驶来
+坡道：沿坡道跑上车顶，车顶安全；列车车头朝玩家迎面驶来
 """
 
 import json
@@ -81,12 +81,12 @@ COMBO_MAX = 5                      # 连击倍率上限 x6（再乘双倍道具�
 COMBO_TIMEOUT = 4.0                # 多久不吃币就断连
 
 # 登车斜坡 / 可通行车厢 / 外侧行驶列车
-RAMP_LEN = 7.0                     # 坡道沿里程的长度
-RAMP_H = 0.55                      # 车厢地板离地高度
+RAMP_LEN = 16.0                    # 坡道沿里程的长度（通到车顶）
+RAMP_H = 2.47                      # 车顶高度（2.5 的箱体贴坡后约 2.47）
 RAMP_HALF = 0.82                   # 坡道半宽
-TRAIN_FLOOR = 0.55                 # 车厢入口地板（与坡顶等高）
+TRAIN_ROOF = 2.47                  # 可通行列车的车顶高度
 BOARDING_SPACING = 260.0           # 两组登车设施的间距
-RAIL_TRAIN_X = -4.15               # 外侧轨道中心线
+RAIL_TRAIN_X = -4.00               # 外侧轨道中心线（整体在路面边界内）
 RAIL_TRAIN_SPEED = 17.0            # 迎面列车的速度（沿里程负方向）
 PICKUP_CHANCE = 0.24               # 每组障碍附带道具的概率
 MAGNET_RANGE = 17.0                # 磁铁吸附距离
@@ -977,19 +977,21 @@ class Game:
         self.next_spawn = SPAWN_Z + random.uniform(28.0, 36.0)
         self.spawn_boarding(108.0)
 
-    def surface_y(self, s, x):
+    def surface_y(self, s, x, current_y=0.0):
         """脚下相对跑道的高度：坡道 > 车厢地板 > 地面。"""
         y = 0.0
         for rp in self.ramps:
             if abs(x - rp.x) < RAMP_HALF + 0.20:
-                u = (s - rp.s0) / rp.length
-                if 0.0 <= u <= 1.0:
+                # 最后 1 米是平台，保证进车前脚已经到车顶高度
+                u = clamp((s - rp.s0) / (rp.length - 1.0), 0.0, 1.0)
+                if 0.0 <= (s - rp.s0) <= rp.length:
                     y = max(y, rp.height * u)
         for ob in self.obstacles:
-            if ob.walkable and abs(x - ob.x) < 0.90:
+            if (ob.walkable and abs(x - ob.x) < 0.90 and
+                    current_y >= TRAIN_ROOF - 0.15):
                 near, far = ob.s - ob.sz * 0.5, ob.s + ob.sz * 0.5
                 if near <= s <= far:
-                    y = max(y, ob.y0 + TRAIN_FLOOR)
+                    y = max(y, ob.y0 + TRAIN_ROOF)
         return y
 
     def spawn_boarding(self, s):
@@ -1010,7 +1012,7 @@ class Game:
             u = i / 5.0
             self.coin_list.append(Coin(LANES[lane], RAMP_H * u + 0.95, s + u * RAMP_LEN))
         for z in range(int(sz / 2.0)):
-            self.coin_list.append(Coin(LANES[lane], RAMP_H + 0.95, near + 1.2 + z * 2.0))
+            self.coin_list.append(Coin(LANES[lane], TRAIN_ROOF + 0.95, near + 1.2 + z * 2.0))
 
     def _spawn_rail_train(self):
         """外侧轨道的迎面来车：车头在近端(-z)，沿里程负方向朝玩家驶来。"""
@@ -1019,7 +1021,7 @@ class Game:
         sz = random.uniform(12.0, 17.0)
         front_s = self.travel + 108.0        # 从雾里出现，车头朝向玩家
         car = Obstacle("train", RAIL_TRAIN_X, 0.12, front_s + sz * 0.5,
-                       1.20, 2.5, sz, random.choice(TRAIN_COLORS))
+                       1.00, 2.5, sz, random.choice(TRAIN_COLORS))
         car.moving = True
         car.rail = True
         car.move_speed = RAIL_TRAIN_SPEED + random.uniform(-2.0, 2.0)
@@ -1214,7 +1216,7 @@ class Game:
                 self.hint_stage += 1
 
         flying = self.power["jetpack"] > 0.0
-        ground = self.surface_y(self.travel, self.player.x)
+        ground = self.surface_y(self.travel, self.player.x, self.player.y)
         self.player.update(dt, self.speed, flying, ground)
         self.on_train = ground > 0.01 and not flying and any(
             ob.walkable and abs(self.player.x - ob.x) < 0.9
@@ -1233,7 +1235,7 @@ class Game:
             for _ in range(7):
                 self.particles.append([
                     self.player.x + random.uniform(-0.35, 0.35),
-                    random.uniform(0.05, 0.25),
+                    self.player.y + random.uniform(0.05, 0.25),
                     random.uniform(-0.35, 0.35),
                     random.uniform(-2.6, 2.6), random.uniform(0.6, 2.6), random.uniform(-1.2, 1.2),
                     random.uniform(0.22, 0.42), (150, 168, 200),
@@ -1292,7 +1294,7 @@ class Game:
             if flying or self.invuln > 0.0:
                 continue
             if (ob.walkable and abs(p.x - ob.x) < 0.9
-                    and p.y >= ob.y0 + TRAIN_FLOOR - 0.12):
+                    and p.y >= ob.y0 + TRAIN_ROOF - 0.12):
                 continue
             if self.power["board"] > 0.0:
                 self.power["board"] = 0.0
@@ -1457,14 +1459,14 @@ class Game:
 
     # --- 外侧轨道：给持续行驶的列车一条明确的路线 ---
     def _draw_rails(self, r):
-        for dx in (-0.52, 0.52):
+        for dx in (-0.42, 0.42):
             x = RAIL_TRAIN_X + dx
             seg = 12.0
             off = (self.travel - 14.0) % seg
             z0 = -14.0 - off
-            for i in range(10):
+            for i in range(12):
                 z = z0 + i * seg
-                if z > 96.0:
+                if z > 120.0:
                     break
                 a = track_y(self.travel + z) + 0.05
                 b = track_y(self.travel + z + seg) + 0.05
@@ -1482,11 +1484,14 @@ class Game:
                 continue
             n = 8
             x0, x1 = rp.x - RAMP_HALF, rp.x + RAMP_HALF
+            run = rp.length - 1.0
             for i in range(n):
-                u0, u1 = i / n, (i + 1) / n
-                za, zb = z0 + u0 * rp.length, z0 + u1 * rp.length
-                ya = track_y(rp.s0 + u0 * rp.length) + rp.height * u0
-                yb = track_y(rp.s0 + u1 * rp.length) + rp.height * u1
+                a0 = i * run / n
+                a1 = min((i + 1) * run / n, rp.length)
+                u0, u1 = a0 / run, min(1.0, a1 / run)
+                za, zb = z0 + a0, z0 + a1
+                ya = track_y(rp.s0 + a0) + rp.height * u0
+                yb = track_y(rp.s0 + a1) + rp.height * u1
                 col = (86, 104, 138) if i % 2 == 0 else (72, 88, 120)
                 r.quad(((x0, ya, za), (x1, ya, za), (x1, yb, zb), (x0, yb, zb)),
                        col, (0.0, 1.0, 0.0), bias=1.60, cull=False)
@@ -1656,19 +1661,10 @@ class Game:
         common = ((-hx, hx, y0, 0.50, dark), (-hx, hx, 0.50, 0.72, col),
                   (-hx, hx, 1.20, 1.34, white), (-hx, hx, 1.34, 1.62, col),
                   (-hx, hx, 1.62, 2.24, win), (-hx, hx, 2.24, y1, col))
-        if ob.walkable:
-            # 车厢入口：门洞占中间，两侧留车身色，所有面互不重叠
-            door = ((-hx, hx, y0, 0.50, dark), (-hx, hx, 0.50, 0.62, col),
-                    (-hx, -0.55, 0.62, 1.62, col), (0.55, hx, 0.62, 1.62, col),
-                    (-0.55, 0.55, 0.62, 1.32, (28, 34, 52)),
-                    (-0.55, 0.55, 1.32, 1.62, (48, 62, 92)),
-                    (-hx, hx, 1.62, 2.24, win), (-hx, hx, 2.24, y1, col))
-            face(-hz, nf, door)
-        else:
-            face(-hz, nf, common + (
-                (-hx, -0.74, 0.72, 1.20, lamp), (-0.74, -0.40, 0.72, 1.20, (255, 238, 176)),
-                (-0.40, 0.40, 0.72, 1.20, lamp), (0.40, 0.74, 0.72, 1.20, (255, 238, 176)),
-                (0.74, hx, 0.72, 1.20, lamp)))
+        face(-hz, nf, common + (
+            (-hx, -0.74, 0.72, 1.20, lamp), (-0.74, -0.40, 0.72, 1.20, (255, 238, 176)),
+            (-0.40, 0.40, 0.72, 1.20, lamp), (0.40, 0.74, 0.72, 1.20, (255, 238, 176)),
+            (0.74, hx, 0.72, 1.20, lamp)))
         face(hz, nb, common + ((-hx, hx, 0.72, 1.20, lamp),))
 
         # 车顶 / 车底
@@ -1696,10 +1692,10 @@ class Game:
                (214, 220, 232), (0.0, cp, sp))
         r.quad((P(-hx, y0, -hz), P(hx, y0, -hz), P(hx, 0.55, -hz), P(-hx, 0.55, -hz)),
                dark, (0.0, sp, -cp))
-        r.quad((P(-hx, 0.55, -hz), P(-0.62, 0.55, -hz),
-                P(-0.62, 1.05, -hz), P(-hx, 1.05, -hz)), (250, 232, 170), (0.0, sp, -cp))
-        r.quad((P(0.62, 0.55, -hz), P(hx, 0.55, -hz),
-                P(hx, 1.05, -hz), P(0.62, 1.05, -hz)), (250, 232, 170), (0.0, sp, -cp))
+        r.quad((P(-hx, 0.55, -hz), P(-hx * 0.62, 0.55, -hz),
+                P(-hx * 0.62, 1.05, -hz), P(-hx, 1.05, -hz)), (250, 232, 170), (0.0, sp, -cp))
+        r.quad((P(hx * 0.62, 0.55, -hz), P(hx, 0.55, -hz),
+                P(hx, 1.05, -hz), P(hx * 0.62, 1.05, -hz)), (250, 232, 170), (0.0, sp, -cp))
 
     # --- 障碍物 ---
     def _draw_obstacles(self, r):
@@ -1970,7 +1966,7 @@ class Game:
             self._text(T("连击", "COMBO") + f"  {self.combo}", self.f_label,
                        (196, 172, 120), (36, 132))
         if self.on_train:
-            self._text(T("车厢内", "ON BOARD"), self.f_label,
+            self._text(T("车顶上", "ON THE ROOF"), self.f_label,
                        (132, 224, 196), (36, 158))
 
         # 金币
@@ -2158,7 +2154,7 @@ class Game:
                 p = self.player
                 for _ in range(6):
                     self.particles.append([
-                        p.x + random.uniform(-0.3, 0.3), 0.06, -0.25,
+                        p.x + random.uniform(-0.3, 0.3), p.ground + 0.06, -0.25,
                         random.uniform(-2.2, 2.2), random.uniform(0.5, 1.6),
                         random.uniform(-1.0, 1.0), random.uniform(0.22, 0.40),
                         (140, 150, 170),
