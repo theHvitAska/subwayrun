@@ -1679,6 +1679,22 @@ class Game:
         r.quad((P(-hx, y1, -hz), P(hx, y1, -hz), P(hx, y1, hz), P(-hx, y1, hz)), roof, nt)
         r.quad((P(-hx, y0, -hz), P(hx, y0, -hz), P(hx, y0, hz), P(-hx, y0, hz)), (24, 28, 40), nbt)
 
+    # --- 坡面间隙修正 ---
+    def _train_lift(self, s, hz, y0):
+        """直线车厢贴在弯曲坡面上时，弦与地面之间可能有几厘米穿插。
+        沿车身采样，返回让最低点离地至少 2 厘米所需的最小抬升。"""
+        h = hz * 2.0
+        yn, yf = track_y(s - hz), track_y(s + hz)
+        base = (yn + yf) * 0.5
+        pitch = math.atan2(yn - yf, h)
+        cp, sp = math.cos(pitch), math.sin(pitch)
+        need = 0.0
+        for i in range(9):
+            lz = -hz + h * i / 8.0
+            body = base + y0 * cp - lz * sp
+            need = max(need, track_y(s + lz) - body)
+        return max(0.0, need) + 0.02
+
     # --- 障碍物 ---
     def _draw_obstacles(self, r):
         tz = self.travel
@@ -1694,6 +1710,9 @@ class Game:
             y_far = track_y(ob.s + hz)
             base = (y_near + y_far) * 0.5
             pitch = math.atan2(y_near - y_far, ob.sz)
+            # 登车列车必须和坡道严格齐平，不做抬升；其余列车避免与弯曲坡面相交
+            if ob.kind == "train" and not ob.walkable:
+                base += self._train_lift(ob.s, hz, ob.y0)
 
             # 接地阴影
             self._soft_shadow(r, ob.x, z, ob.sx * 0.5 + 0.16, hz + 0.16)
