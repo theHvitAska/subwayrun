@@ -890,6 +890,8 @@ class Game:
         self.bg = self._make_background()
         self.overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         self.overlay.fill((6, 9, 16, 205))
+        self.pause_overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        self.pause_overlay.fill((6, 9, 16, 130))
         self.flash_surf = pygame.Surface((WIDTH, HEIGHT))
         self.flash_surf.fill((255, 226, 140))
 
@@ -1589,10 +1591,19 @@ class Game:
                 zone = int((self.travel + z) / 260.0) % len(ZONES)
                 c = ZONES[zone][0 if alt else 1]
                 # 每 9 格换一整块广告墙板：平铺替换而不是贴片，避免共面闪烁
-                if z < 72.0 and (i + idx0) % 9 == 0:
+                is_ad = z < 72.0 and (i + idx0) % 9 == 0
+                if is_ad:
                     c = AD_COLORS[(i + idx0) // 9 % len(AD_COLORS)]
-                r.quad(self._wquad(x, 0.45, 3.6, z, z + seg),
-                       c, (nx, 0.0, 0.0), bias=0.6)
+                if z < 72.0:
+                    # 近处墙面分上下两段，靠色阶做出光照层次（两块互不重叠）
+                    upper = c if is_ad else mix(c, (196, 212, 240), 0.10)
+                    r.quad(self._wquad(x, 0.45, 2.05, z, z + seg),
+                           c, (nx, 0.0, 0.0), bias=0.6)
+                    r.quad(self._wquad(x, 2.05, 3.6, z, z + seg),
+                           upper, (nx, 0.0, 0.0), bias=0.6)
+                else:
+                    r.quad(self._wquad(x, 0.45, 3.6, z, z + seg),
+                           c, (nx, 0.0, 0.0), bias=0.6)
                 if z > 72.0:      # 远处只保留主墙面，细节已不足一像素
                     continue
                 # 踢脚
@@ -1798,12 +1809,19 @@ class Game:
 
         # 磁铁：脚下一圈红色地面光环
         if self.power["magnet"] > 0.0:
-            n = 12
+            n = 16
+            r_in, r_out = 1.10, 1.26
+            cz = -0.20
             for i in range(n):
                 a0 = 2.0 * math.pi * i / n
                 a1 = 2.0 * math.pi * (i + 1) / n
-                r.quad(self._gquad(p.x + 1.20 * math.cos(a0), p.x + 1.20 * math.cos(a1),
-                                   -0.20 + 1.20 * math.sin(a0), -0.20 + 1.20 * math.sin(a1), 0.022),
+                pts = ((r_in * math.cos(a0), r_in * math.sin(a0)),
+                       (r_out * math.cos(a0), r_out * math.sin(a0)),
+                       (r_out * math.cos(a1), r_out * math.sin(a1)),
+                       (r_in * math.cos(a1), r_in * math.sin(a1)))
+                world = [(p.x + dx, cz + dz,
+                          track_y(self.travel + cz + dz) + 0.022) for dx, dz in pts]
+                r.quad(tuple((wx, wy, wz) for wx, wz, wy in world),
                        (232, 76, 88), (0.0, 1.0, 0.0), bias=1.84, lit=False, cull=False)
 
         # 喷气背包：背后的尾焰
@@ -2019,6 +2037,7 @@ class Game:
                        (WIDTH // 2, 140), "center")
 
         if self.state == "paused":
+            self.screen.blit(self.pause_overlay, (0, 0))
             self._text(T("暂停中", "PAUSED"), self.f_big, (230, 240, 255),
                        (WIDTH // 2, HEIGHT // 2), "center")
             self._text(T("按 P 继续", "press P to resume"), self.f_small,
@@ -2044,14 +2063,14 @@ class Game:
                  "A/D  lanes     SPACE  jump     S  roll     P  pause     M  sound     F2  import")
         self._text(hint, self.f_small, (146, 164, 198), (WIDTH // 2, cy + 208), "center")
         self._text(T("最高分 " + str(self.best), "BEST  " + str(self.best)), self.f_label,
-                   (110, 128, 164), (WIDTH // 2, cy + 244), "center")
+                   (110, 128, 164), (WIDTH // 2, cy + 252), "center")
 
         if self.model_notes:
             self._text(T("自定义模型：" if self.models else "模型加载失败：",
                          "MODELS  " if self.models else "MODEL ERROR  ")
                        + "  ".join(self.model_notes),
                        self.f_label, (96, 158, 138) if self.models else (196, 108, 96),
-                       (WIDTH // 2, cy + 282), "center")
+                       (WIDTH // 2, cy + 294), "center")
 
     def _draw_gameover(self):
         a = int(min(1.0, self.dead_t * 3.2) * 200)
@@ -2067,15 +2086,15 @@ class Game:
             pulse = 0.5 + 0.5 * math.sin(self.time * 6.0)
             self._text(T("★ 新 纪 录 ★", "* NEW  RECORD *"), self.f_small,
                        mix((255, 200, 80), (255, 255, 220), pulse),
-                       (WIDTH // 2, cy + 58), "center")
+                       (WIDTH // 2, cy + 68), "center")
         self._text(T("金币", "COINS") + f"   {self.coins}        " +
                    T("最高", "BEST") + f"   {self.best}",
-                   self.f_small, (150, 170, 205), (WIDTH // 2, cy + 22), "center")
+                   self.f_small, (150, 170, 205), (WIDTH // 2, cy + 28), "center")
         if self.dead_t > 0.35:
             pulse = 0.5 + 0.5 * math.sin(self.time * 4.5)
             col = mix((100, 120, 160), (255, 236, 170), pulse)
             self._text(T("按 R 重新开始", "PRESS  R  TO  RETRY"), self.f_mid, col,
-                       (WIDTH // 2, cy + 100), "center")
+                       (WIDTH // 2, cy + 116), "center")
 
     # ---------------- 运行时导入模型 ----------------
     def _import_model(self):
