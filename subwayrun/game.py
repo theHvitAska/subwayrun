@@ -126,18 +126,21 @@ class Game:
                                      self.start, self._import_model)
 
     def run(self):
-        while self.running:
-            dt = min(self.clock.tick(FPS) / 1000.0, 1.0 / 30.0)
-            for e in pygame.event.get():
-                if not self.handle_event(e):
-                    self.running = False
+        try:
+            while self.running:
+                dt = min(self.clock.tick(FPS) / 1000.0, 1.0 / 30.0)
+                for e in pygame.event.get():
+                    if not self.handle_event(e):
+                        self.running = False
+                        break
+                if not self.running:
                     break
-            if not self.running:
-                break
-            self.update(dt)
-            self.draw()
-            pygame.display.flip()
-        pygame.quit()
+                self.update(dt)
+                self.draw()
+                pygame.display.flip()
+        finally:
+            # 正常退出与异常退出都要释放 SDL 资源，避免窗口/音频句柄泄漏
+            pygame.quit()
 
     # ---------------- 运行时导入模型 ----------------
     def _import_model(self):

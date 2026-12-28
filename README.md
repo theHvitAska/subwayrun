@@ -9,11 +9,13 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/功能区块拆分.md](docs/功能区块拆分.md) | 16 个功能区块的职责边界、输入输出、业务规则、依赖、异常与验收 |
+| [docs/软件设计文档.md](docs/软件设计文档.md) | 分层架构、模块设计、数据结构、对外接口、运行流程、错误处理、日志、性能与工程结构 |
+| [docs/功能区块拆分.md](docs/功能区块拆分.md) | 17 个功能区块的职责边界、输入输出、业务规则、依赖、异常与验收 |
 | [docs/需求文档.md](docs/需求文档.md) | 背景、目标、角色、功能清单、优先级、约束与非功能需求 |
 | [docs/测试文档.md](docs/测试文档.md) | 测试范围、前置条件、67 个用例、边界异常与通过标准 |
 | [docs/架构重构方案.md](docs/架构重构方案.md) | 模块划分、对外接口、调用关系、错误处理、日志、兼容迁移与验证要点 |
 | [audit/REPORT.md](audit/REPORT.md) | 全项目排查与优化报告、前后截图证据 |
+| [tests/README.md](tests/README.md) | 自动化测试套件的运行方式、约定与覆盖范围 |
 
 ## 运行
 
@@ -22,6 +24,14 @@ pip install pygame      # 只依赖 pygame
 python subway_run_3d.py
 # 等价入口
 python -m subwayrun
+```
+
+附加命令（都不改变默认启动行为）：
+
+```bash
+python subway_run_3d.py --check      # 环境与不变量自检（12 项，离屏，不写存档）
+python subway_run_3d.py --version    # 打印版本
+python -m unittest discover -s tests # 自动化测试（153 条，约 1 秒）
 ```
 
 Windows / macOS / Linux 均可，Python 3.8+，1280×720 窗口，稳定 60 FPS。
@@ -69,15 +79,20 @@ Windows / macOS / Linux 均可，Python 3.8+，1280×720 窗口，稳定 60 FPS�
 ```
 subway_run_3d.py      兼容入口（启动 + 重导出）
 subwayrun/
-  config.py           全部常量与调色板（唯一数值来源）
-  terrain.py          track_y / track_slope
-  camera.py renderer.py   软件 3D 渲染核心
-  models.py fonts.py audio.py   OBJ 模型、字体、程序化音效
+  config.py errors.py log.py   常量、异常、日志
+  mathutil.py terrain.py       工具与地形函数
+  camera.py renderer.py        软件 3D 渲染核心
+  models.py fonts.py audio.py  OBJ 模型、字体、程序化音效
   entities.py state.py storage.py services.py   实体、运行时状态、存档、副作用出口
   worldgen.py advance.py powerups.py collision.py effects.py   生成、推进、道具、碰撞、粒子
   scene.py hud.py importer.py inputmap.py   场景绘制、界面、F2 导入、输入
-  simulation.py game.py   单帧编排、装配与主循环
-tools/                行为探针、比对与验收脚本
+  simulation.py game.py        单帧编排、装配与主循环
+  cli.py selfcheck.py          命令行入口、环境与不变量自检
+tests/                自动化测试（unittest，离屏）
+tools/                行为探针、比对与重构验收脚本
+models/               可选的自定义模型（文件名 = 槽位）
+docs/ audit/          文档与证据
+pyproject.toml        打包元数据（可选安装）
 ```
 
 **1. 渲染管线**（`subwayrun/renderer.py` / `camera.py`）
@@ -200,6 +215,7 @@ AABB 三轴重叠检测，坐标是"里程 / 横移 / 相对路面高度"。玩�
 - 模块化重构后用 `tools/behavior_probe.py` 做了行为等价验证：3000 帧机器人脚本与
   700 帧"不操作"脚本，重构前后**逐帧状态指纹与整屏像素指纹完全一致**；
   `tools/verify_refactor.py` 的 25 项兼容与容错检查全部通过。
+- `tests/` 自动化测试 153 条（约 1 秒），`python subway_run_3d.py --check` 自检 12 项，均全绿。
 
 ## 与商业地铁跑酷的差距
 
