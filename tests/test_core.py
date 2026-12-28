@@ -39,7 +39,11 @@ class ConfigTest(unittest.TestCase):
         self.assertTrue(config.MODEL_SLOTS)
 
     def test_base_dir_points_to_project(self):
-        self.assertTrue(os.path.isdir(os.path.join(config.BASE_DIR, "subwayrun")))
+        # src/ 布局下包在 src/subwayrun，扁平布局下在根目录；两种都要能定位项目根
+        flat = os.path.join(config.BASE_DIR, "subwayrun")
+        src = os.path.join(config.BASE_DIR, "src", "subwayrun")
+        self.assertTrue(os.path.isdir(flat) or os.path.isdir(src))
+        self.assertTrue(os.path.isdir(os.path.join(config.BASE_DIR, "docs")))
 
 
 class TerrainTest(unittest.TestCase):

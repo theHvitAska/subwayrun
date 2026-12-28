@@ -2,13 +2,17 @@
 # -*- coding: utf-8 -*-
 """3D 地铁跑酷（Subway Surfers 风格）—— 兼容入口。
 
-重构后核心逻辑已经拆分到 `subwayrun/` 包，本文件保留两个职责：
+重构后核心逻辑已经拆分到 `src/subwayrun/` 包（src/ 布局），本文件保留两个职责：
 
 1. **启动入口不变**：`python subway_run_3d.py` 照旧能跑
    （另支持 `--check` 自检、`--version`、`--log-level`，不带参数时行为不变）；
 2. **导入接口不变**：`import subway_run_3d` 仍然能拿到重构前的全部公共符号
    （`Game`、`Renderer`、`Camera`、`Player`、`load_obj`、`track_y`、全部常量……），
    旧的脚本和测试无需修改。
+
+本文件会把 `<项目根>/src` 加入 `sys.path`，因此不需要安装或设置 `PYTHONPATH`；
+想直接用 `python -m subwayrun` 时请先 `pip install -e .`，或设置
+`PYTHONPATH=src`（Windows：`set PYTHONPATH=src`）。
 
 渲染管线：
     世界坐标 -> 相机空间(点积投影) -> 近平面裁剪(Sutherland-Hodgman)
@@ -45,8 +49,14 @@ import sys           # noqa: F401
 
 import pygame        # noqa: F401
 
+# src/ 布局：包在 <项目根>/src/subwayrun 下，这里把 src 加入模块搜索路径，
+# 让 `python subway_run_3d.py` 与 `import subway_run_3d` 都不需要额外安装或 PYTHONPATH。
+_SRC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src")
+if os.path.isdir(_SRC_DIR) and _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
 # 常量与调色板（BASE_DIR / WIDTH / LANES / POWER_TIME / 全部颜色……）
-from subwayrun.config import *  # noqa: F401,F403
+from subwayrun.config import *  # noqa: E402,F401,F403
 
 from subwayrun.audio import SoundBank
 from subwayrun.camera import Camera

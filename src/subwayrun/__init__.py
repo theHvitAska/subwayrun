@@ -12,17 +12,17 @@
       ├─ scene  hud  importer  inputmap                     # 表现与交互
       └─ services  simulation  game                         # 装配
 
-常用入口：
+常用入口（src/ 布局，包位于 `src/subwayrun`）：
 
     from subwayrun import Game, main
-    python -m subwayrun                # 启动游戏
-    python -m subwayrun --check        # 环境与不变量自检（不开窗口）
-    python -m subwayrun --version
+    python subway_run_3d.py            # 启动游戏（自动把 src 加入 sys.path）
+    python subway_run_3d.py --check    # 环境与不变量自检（不开窗口）
+    pip install -e .  →  python -m subwayrun / subway-run-3d
 
 `import subway_run_3d` 仍然是等价入口（兼容层见 `subway_run_3d.py`）。
 """
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 
 __all__ = ["Game", "main", "__version__"]
 
