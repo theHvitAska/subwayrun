@@ -13,7 +13,7 @@ import random
 
 import pygame
 
-from .config import FOCAL, HEIGHT, NEAR, WIDTH
+from conf.config import FOCAL, HEIGHT, NEAR, WIDTH
 from .terrain import track_y
 
 

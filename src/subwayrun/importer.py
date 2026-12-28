@@ -12,7 +12,7 @@
 
 import os
 
-from .config import MODEL_SLOTS
+from conf.config import MODEL_SLOTS
 from .log import get_logger
 from .models import load_obj
 

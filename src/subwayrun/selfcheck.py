@@ -20,7 +20,8 @@ import random
 import sys
 import tempfile
 
-from . import collision, config, models, storage, terrain, worldgen
+from conf import config
+from . import collision, models, storage, terrain, worldgen
 from .state import World
 
 OK = "OK"
@@ -141,8 +142,8 @@ def check_fonts():
 
 
 def check_models():
-    folder = os.path.join(config.BASE_DIR, "models")
-    got, notes = models.load_models(folder)
+    folder = models.default_models_dir()
+    got, notes = models.load_models()
     failed = [n for n in notes if "失败" in n]
     if failed:
         return WARN, "；".join(notes)

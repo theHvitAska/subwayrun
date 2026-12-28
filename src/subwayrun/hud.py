@@ -9,7 +9,7 @@ import math
 
 import pygame
 
-from .config import (C_GOLD, C_GOLD2, HEIGHT, PICKUP_COLOR, POWER_TIME,
+from conf.config import (C_GOLD, C_GOLD2, HEIGHT, PICKUP_COLOR, POWER_TIME,
                      SPEED_BASE, SPEED_MAX, WIDTH)
 from .fonts import T, get_font
 from .mathutil import clamp, mix

@@ -12,7 +12,7 @@
 import math
 import random
 
-from .config import (LANES, ONCOMING_SPEED, PICKUP_CHANCE, RAMP_LEN,
+from conf.config import (LANES, ONCOMING_SPEED, PICKUP_CHANCE, RAMP_LEN,
                      TRAIN_COLORS, TRAIN_ROOF)
 from .entities import Coin, Obstacle, Pickup, Ramp
 from .terrain import track_slope

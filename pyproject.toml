@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "subway-run-3d"
-version = "2.2.0"
+version = "2.3.0"
 description = "3D 地铁跑酷复刻：纯 Python + pygame 手写软件 3D 渲染"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -14,6 +14,7 @@ dependencies = ["pygame>=2.5"]
 subway-run-3d = "subwayrun.cli:main"
 
 [tool.setuptools]
-# src/ 布局：源码在 src/subwayrun，显式声明避免自动发现把 tests/ tools/ 当成包
+# src/ 布局：代码包在 src/subwayrun，配置包在 src/conf；
+# src/asset 与 src/font 是数据目录，按项目根路径读取（推荐 editable 安装或直接在仓库内运行）
 package-dir = {"" = "src"}
-packages = ["subwayrun"]
+packages = ["subwayrun", "conf"]

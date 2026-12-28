@@ -11,7 +11,7 @@
 import random
 
 from . import worldgen
-from .config import (BOARDING_SPACING, DESPAWN_Z, SPAWN_Z, SPEED_BASE,
+from conf.config import (BOARDING_SPACING, DESPAWN_Z, SPAWN_Z, SPEED_BASE,
                      SPEED_MAX)
 
 

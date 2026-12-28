@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """3D 地铁跑酷（Subway Surfers 风格）—— 兼容入口。
 
-重构后核心逻辑已经拆分到 `src/subwayrun/` 包（src/ 布局），本文件保留两个职责：
+重构后核心逻辑在 `src/subwayrun/` 包（src/ 布局），配置在 `src/conf/`、
+资源在 `src/asset/`、可选字体在 `src/font/`，本文件保留两个职责：
 
 1. **启动入口不变**：`python subway_run_3d.py` 照旧能跑
    （另支持 `--check` 自检、`--version`、`--log-level`，不带参数时行为不变）；
@@ -56,7 +57,7 @@ if os.path.isdir(_SRC_DIR) and _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 # 常量与调色板（BASE_DIR / WIDTH / LANES / POWER_TIME / 全部颜色……）
-from subwayrun.config import *  # noqa: E402,F401,F403
+from conf.config import *  # noqa: E402,F401,F403
 
 from subwayrun.audio import SoundBank
 from subwayrun.camera import Camera
@@ -77,10 +78,16 @@ from subwayrun.worldgen import (add_bar, add_barrier, add_train, coin_arc,
 # 兜底：私有符号（_BOX_LOCAL / _load_mtl / _find_cjk_font …）与运行期会被改写的
 # 模块级状态（CJK_FONT / CN）不在上面的显式导入里，这里按需转发。
 _FALLBACK_MODULES = (
-    "config", "errors", "log", "mathutil", "terrain", "camera", "renderer",
-    "models", "fonts", "audio", "entities", "state", "storage", "worldgen",
-    "advance", "powerups", "collision", "effects", "scene", "hud", "importer",
-    "inputmap", "services", "simulation", "game", "selfcheck", "cli",
+    "conf", "conf.config", "subwayrun.config",
+    "subwayrun.errors", "subwayrun.log", "subwayrun.mathutil",
+    "subwayrun.terrain", "subwayrun.camera", "subwayrun.renderer",
+    "subwayrun.models", "subwayrun.fonts", "subwayrun.audio",
+    "subwayrun.entities", "subwayrun.state", "subwayrun.storage",
+    "subwayrun.worldgen", "subwayrun.advance", "subwayrun.powerups",
+    "subwayrun.collision", "subwayrun.effects", "subwayrun.scene",
+    "subwayrun.hud", "subwayrun.importer", "subwayrun.inputmap",
+    "subwayrun.services", "subwayrun.simulation", "subwayrun.game",
+    "subwayrun.selfcheck", "subwayrun.cli",
 )
 
 
@@ -89,7 +96,7 @@ def __getattr__(name):
         raise AttributeError("module %r has no attribute %r" % (__name__, name))
     import importlib
     for mod_name in _FALLBACK_MODULES:
-        mod = importlib.import_module("subwayrun." + mod_name)
+        mod = importlib.import_module(mod_name)
         if hasattr(mod, name):
             return getattr(mod, name)
     raise AttributeError("module %r has no attribute %r" % (__name__, name))
@@ -99,7 +106,7 @@ def __dir__():
     names = set(globals())
     for mod_name in _FALLBACK_MODULES:
         import importlib
-        mod = importlib.import_module("subwayrun." + mod_name)
+        mod = importlib.import_module(mod_name)
         names.update(n for n in dir(mod) if not n.startswith("__"))
     return sorted(names)
 

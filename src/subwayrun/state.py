@@ -14,7 +14,7 @@
 这里只保存当前值，`reset()` 不会清掉它们。
 """
 
-from .config import CAM_PITCH, COMBO_MAX, COMBO_STEP, POWER_TIME, SPEED_BASE
+from conf.config import CAM_PITCH, COMBO_MAX, COMBO_STEP, POWER_TIME, SPEED_BASE
 from .entities import Player
 
 

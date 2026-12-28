@@ -17,7 +17,7 @@ import math
 import random
 
 from . import advance, collision, effects, powerups
-from .config import CAM_BACK, CAM_HORIZ, CAM_PITCH
+from conf.config import CAM_BACK, CAM_HORIZ, CAM_PITCH
 from .fonts import T
 from .mathutil import clamp
 from .terrain import track_slope, track_y

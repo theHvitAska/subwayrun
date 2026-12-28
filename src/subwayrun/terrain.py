@@ -7,7 +7,7 @@
 
 import math
 
-from .config import (T_A1, T_A2, T_A3, T_P1, T_P2, T_P3, T_W1, T_W2, T_W3)
+from conf.config import (T_A1, T_A2, T_A3, T_P1, T_P2, T_P3, T_W1, T_W2, T_W3)
 
 
 def track_y(s):

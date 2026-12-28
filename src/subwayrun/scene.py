@@ -14,7 +14,7 @@ import random
 
 import pygame
 
-from .config import (AD_COLORS, BG_GLOW, BG_PAD, C_CAP, C_GOLD, C_GOLD2,
+from conf.config import (AD_COLORS, BG_GLOW, BG_PAD, C_CAP, C_GOLD, C_GOLD2,
                      C_HOODIE, C_JEANS, C_LINE, C_NEON, C_PACK, C_SHOE, C_SKIN,
                      FOCAL, GROUND_A, GROUND_B, HEIGHT, HORIZON_GLOW, PICKUP_COLOR,
                      RAMP_HALF, ROLL_H, ROLL_TIME, SKY_BOT, SKY_TOP, TRACK_HALF,

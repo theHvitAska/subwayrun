@@ -22,7 +22,7 @@
 `import subway_run_3d` 仍然是等价入口（兼容层见 `subway_run_3d.py`）。
 """
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 
 __all__ = ["Game", "main", "__version__"]
 
