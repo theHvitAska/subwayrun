@@ -12,6 +12,7 @@
 | [docs/功能区块拆分.md](docs/功能区块拆分.md) | 16 个功能区块的职责边界、输入输出、业务规则、依赖、异常与验收 |
 | [docs/需求文档.md](docs/需求文档.md) | 背景、目标、角色、功能清单、优先级、约束与非功能需求 |
 | [docs/测试文档.md](docs/测试文档.md) | 测试范围、前置条件、67 个用例、边界异常与通过标准 |
+| [docs/架构重构方案.md](docs/架构重构方案.md) | 模块划分、对外接口、调用关系、错误处理、日志、兼容迁移与验证要点 |
 | [audit/REPORT.md](audit/REPORT.md) | 全项目排查与优化报告、前后截图证据 |
 
 ## 运行
@@ -19,6 +20,8 @@
 ```bash
 pip install pygame      # 只依赖 pygame
 python subway_run_3d.py
+# 等价入口
+python -m subwayrun
 ```
 
 Windows / macOS / Linux 均可，Python 3.8+，1280×720 窗口，稳定 60 FPS。
@@ -59,10 +62,25 @@ Windows / macOS / Linux 均可，Python 3.8+，1280×720 窗口，稳定 60 FPS�
 
 ## 技术实现
 
-主程序只有 `subway_run_3d.py` 一个文件（约 1500 行），顶部是常量，往下依次是渲染层、
-模型加载器和游戏层；`models/` 是可选的自定义模型目录。
+代码按职责拆成 `subwayrun/` 包，`subway_run_3d.py` 保留为**启动入口与兼容层**
+（`import subway_run_3d` 仍能拿到全部旧符号，旧脚本不用改）。模块划分、接口与
+迁移说明见 [docs/架构重构方案.md](docs/架构重构方案.md)。
 
-**1. 渲染管线**（`Renderer` / `Camera`）
+```
+subway_run_3d.py      兼容入口（启动 + 重导出）
+subwayrun/
+  config.py           全部常量与调色板（唯一数值来源）
+  terrain.py          track_y / track_slope
+  camera.py renderer.py   软件 3D 渲染核心
+  models.py fonts.py audio.py   OBJ 模型、字体、程序化音效
+  entities.py state.py storage.py services.py   实体、运行时状态、存档、副作用出口
+  worldgen.py advance.py powerups.py collision.py effects.py   生成、推进、道具、碰撞、粒子
+  scene.py hud.py importer.py inputmap.py   场景绘制、界面、F2 导入、输入
+  simulation.py game.py   单帧编排、装配与主循环
+tools/                行为探针、比对与验收脚本
+```
+
+**1. 渲染管线**（`subwayrun/renderer.py` / `camera.py`）
 
 ```
 世界坐标
@@ -179,6 +197,9 @@ AABB 三轴重叠检测，坐标是"里程 / 横移 / 相对路面高度"。玩�
   （i5 级别 CPU，离屏 dummy 驱动），60 FPS 仍有余量。
   远处的墙体和标线做了距离 LOD：超过 72 米只画主墙面，细节到那时已经不足一个像素。
 - 机器人自动测试：连续跑 3 分钟撞车 3 次，最远 2500 米——三车道对向列车与车顶坡道都没有造成死局。
+- 模块化重构后用 `tools/behavior_probe.py` 做了行为等价验证：3000 帧机器人脚本与
+  700 帧"不操作"脚本，重构前后**逐帧状态指纹与整屏像素指纹完全一致**；
+  `tools/verify_refactor.py` 的 25 项兼容与容错检查全部通过。
 
 ## 与商业地铁跑酷的差距
 
