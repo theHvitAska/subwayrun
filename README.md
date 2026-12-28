@@ -74,12 +74,18 @@ Windows / macOS / Linux 均可，Python 3.8+，1280×720 窗口，稳定 60 FPS�
 
 ## 技术实现
 
-代码按职责拆成 `src/subwayrun/` 包（src/ 布局），`subway_run_3d.py` 保留为**启动入口与兼容层**
+代码按职责拆成 `src/conf/              配置：常量、调色板、路径、模型槽位（唯一数值来源）
+src/asset/models/      自定义模型（文件名 = 槽位；旧的 models/ 仍兼容）
+src/font/              可选的内置中文字体（放进去即生效）
+src/subwayrun/` 包（src/ 布局），`subway_run_3d.py` 保留为**启动入口与兼容层**
 （自动把 `src/` 加入 `sys.path`；`import subway_run_3d` 仍能拿到全部旧符号，旧脚本不用改）。
 模块划分、接口与迁移说明见 [docs/架构重构方案.md](docs/架构重构方案.md)。
 
 ```
 subway_run_3d.py      兼容入口（启动 + 重导出，自动挂载 src/）
+src/conf/              配置：常量、调色板、路径、模型槽位（唯一数值来源）
+src/asset/models/      自定义模型（文件名 = 槽位；旧的 models/ 仍兼容）
+src/font/              可选的内置中文字体（放进去即生效）
 src/subwayrun/
   config.py errors.py log.py   常量、异常、日志
   mathutil.py terrain.py       工具与地形函数
@@ -92,12 +98,14 @@ src/subwayrun/
   cli.py selfcheck.py          命令行入口、环境与不变量自检
 tests/                自动化测试（unittest，离屏）
 tools/                行为探针、比对与重构验收脚本
-models/               可选的自定义模型（文件名 = 槽位）
 docs/ audit/          文档与证据
 pyproject.toml        打包元数据（可选安装）
 ```
 
-**1. 渲染管线**（`src/subwayrun/renderer.py` / `camera.py`）
+**1. 渲染管线**（`src/conf/              配置：常量、调色板、路径、模型槽位（唯一数值来源）
+src/asset/models/      自定义模型（文件名 = 槽位；旧的 models/ 仍兼容）
+src/font/              可选的内置中文字体（放进去即生效）
+src/subwayrun/renderer.py` / `camera.py`）
 
 ```
 世界坐标
@@ -217,7 +225,7 @@ AABB 三轴重叠检测，坐标是"里程 / 横移 / 相对路面高度"。玩�
 - 模块化重构后用 `tools/behavior_probe.py` 做了行为等价验证：3000 帧机器人脚本与
   700 帧"不操作"脚本，重构前后**逐帧状态指纹与整屏像素指纹完全一致**；
   `tools/verify_refactor.py` 的 25 项兼容与容错检查全部通过。
-- `tests/` 自动化测试 153 条（约 1 秒），`python subway_run_3d.py --check` 自检 12 项，均全绿。
+- `tests/` 自动化测试 161 条（约 1 秒），`python subway_run_3d.py --check` 自检 12 项，均全绿。
 
 ## 与商业地铁跑酷的差距
 
@@ -236,13 +244,14 @@ AABB 三轴重叠检测，坐标是"里程 / 横移 / 相对路面高度"。玩�
 
 ## 导入自己的 3D 模型
 
-`models/` 目录就是导入接口：**文件名 = 槽位**，丢进去就生效，不用改代码。
+`src/asset/models/` 目录就是导入接口：**文件名 = 槽位**，丢进去就生效，不用改代码。
+（旧版本的 `models/` 目录仍然兼容：只有当 `src/asset/models/` 不存在时才会回落到它。）
 
 ```
-models/train.obj     替换列车（红/蓝/橙/绿四种列车都用它）
-models/barrier.obj   替换矮栏
-models/bar.obj       替换横杆
-models/player.obj    替换玩家角色
+train.obj     替换列车（红/蓝/橙/绿四种列车都用它）
+barrier.obj   替换矮栏
+bar.obj       替换横杆
+player.obj    替换玩家角色
 ```
 
 - **格式**：Wavefront OBJ，同名 `.mtl` 里的 `Kd` 会被读成面片颜色。
@@ -252,8 +261,8 @@ models/player.obj    替换玩家角色
 - **没模型就回落**：缺少哪个槽位，那个槽位继续用内建的低多边形模型，可以只替换一个。
 - 加载结果会打在控制台，菜单底部也会显示一行"自定义模型：train(104面)"。
 
-`models/_example/` 里有一个 52 面的示例列车，把 `train.obj` 和 `train.mtl`
-复制到 `models/` 就能看到效果。
+`src/asset/models/_example/` 里有一个 52 面的示例列车，把 `train.obj` 和 `train.mtl`
+复制到 `src/asset/models/` 就能看到效果。
 
 **运行时导入**：游戏里按 `F2` 会弹系统文件对话框，选一个 `.obj` 立刻替换对应槽位
 （按文件名判断，不认识的名字默认当列车），顶部会提示"已载入 xxx.obj → train（104 面）"，
@@ -261,19 +270,19 @@ models/player.obj    替换玩家角色
 
 ### 示例：Q 版待兼诗歌剧
 
-`models/player.obj` 就是按这套接口导入的角色：**《赛马娘》待兼诗歌剧（マチカネタンホイザ）的 Q 版**
+`src/asset/models/player.obj` 就是按这套接口导入的角色：**《赛马娘》待兼诗歌剧（マチカネタンホイザ）的 Q 版**
 ——茶发挑染、蓝紫报童帽、马耳、红束腰、深蓝裙、红袜长靴。
 
 它是照本项目的低多边形风格**原创建模**的（约 320 个三角面，平铺色带 + 六/八棱柱，无贴图），
 不是从游戏里拆出来的资源。头部后侧不渲染头壳面，避免肤色碎片从发丝里透出来。
-想换回原来的小人，删掉 `models/player.obj` 即可。
+想换回原来的小人，删掉 `src/asset/models/player.obj` 即可。
 
 > 说明：网上能找到的现成模型基本是 STL 打印件（无颜色）或 MMD 的 PMX（受限资源、且这套
 > 渲染器不吃贴图），直接"下载导入"并不现实，所以这里用几何体重新做了一个。
 
 **注意**：渲染用画家算法没有深度缓冲，所以模型里**不要有重叠或共面的面片**——
 贴在表面的细节要么真的凸出来（约包围盒的 1%~2%），要么像示例那样把表面拆成
-互不重叠的色块平铺。这一点在 `models/README.txt` 里也写了。
+互不重叠的色块平铺。这一点在 `src/asset/models/README.txt` 里也写了。
 
 ## 排查与优化记录
 
