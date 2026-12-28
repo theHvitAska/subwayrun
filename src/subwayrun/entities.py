@@ -8,7 +8,7 @@
 import math
 import random
 
-from .config import (GRAVITY, JET_Y, JUMP_V, LANE_SPEED, LANES, PLAYER_H,
+from conf.config import (GRAVITY, JET_Y, JUMP_V, LANE_SPEED, LANES, PLAYER_H,
                      RAMP_H, RAMP_LEN, ROLL_H, ROLL_TIME)
 from .mathutil import clamp
 

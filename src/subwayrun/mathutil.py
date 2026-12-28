@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """与渲染无关的小工具：数值钳制、颜色混合。"""
 
-from .config import NEAR
+from conf.config import NEAR
 
 
 def clamp(v, a, b):

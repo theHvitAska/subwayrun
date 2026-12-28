@@ -155,7 +155,7 @@ def test_importer():
 
     table = {}
     ok, cn, en = importer.import_model_file(
-        os.path.join(ROOT, "models", "player.obj"), table)
+        os.path.join(models.default_models_dir(), "player.obj"), table)
     check("导入合法 OBJ 成功", ok and "player" in table and "面" in cn, cn)
 
     ok, cn, en = importer.import_model_file(
@@ -179,7 +179,8 @@ def test_import_wiring(g):
     """走一遍 Game._import_model 的真实接线（不弹窗，替换对话框返回值）。"""
     orig = importer.choose_obj_file
     try:
-        importer.choose_obj_file = lambda: (os.path.join(ROOT, "models", "player.obj"), "")
+        importer.choose_obj_file = lambda: (
+            os.path.join(models.default_models_dir(), "player.obj"), "")
         g.models.pop("player", None)
         g._import_model()
         ok_load = g.models.get("player") is not None and "已载入" in g.toast and g.toast_t == 4.0

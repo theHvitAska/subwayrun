@@ -6,7 +6,7 @@
 """
 
 from . import effects
-from .config import MAGNET_RANGE, PICKUP_NAME, POWER_TIME
+from conf.config import MAGNET_RANGE, PICKUP_NAME, POWER_TIME
 from .fonts import T
 from .terrain import track_y
 

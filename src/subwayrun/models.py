@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """自定义 3D 模型（OBJ）。
 
-约定：把 .obj 放进脚本旁边的 models/ 目录，文件名即"槽位"：
-    models/train.obj     替换列车
-    models/barrier.obj   替换矮栏
-    models/bar.obj       替换横杆
-    models/player.obj    替换玩家
+约定：把 .obj 放进模型目录（`src/asset/models/`），文件名即"槽位"：
+    train.obj     替换列车
+    barrier.obj   替换矮栏
+    bar.obj       替换横杆
+    player.obj    替换玩家
+旧版本的 `<项目根>/models/` 仍然兼容（见 `default_models_dir()`）。
 模型的局部坐标会被自动归一化：水平居中、底面贴 y=0、整体塞进该槽位的包围盒，
 所以任何尺寸/朝向的模型都能直接用。材质颜色读同名 .mtl 的 Kd。
 面数超过上限会自动做顶点聚类简化。
@@ -18,7 +19,8 @@
 import math
 import os
 
-from .config import MAX_MESH_TRIS, MODEL_SLOTS
+from conf.config import (LEGACY_MODELS_DIR, MAX_MESH_TRIS, MODELS_DIR,
+                        MODEL_SLOTS)
 from .errors import ModelLoadError
 from .log import get_logger
 
@@ -176,8 +178,21 @@ def load_obj(path, name=""):
     return Mesh(name or os.path.basename(path), unit, faces, colors, bool(mtl))
 
 
-def load_models(folder):
-    """扫描 models/ 下与槽位同名的 .obj。返回 ({slot: Mesh}, 提示文本)。"""
+def default_models_dir():
+    """模型目录：优先 `src/asset/models/`，不存在时回落到旧的 `<项目根>/models/`。"""
+    if os.path.isdir(MODELS_DIR):
+        return MODELS_DIR
+    if os.path.isdir(LEGACY_MODELS_DIR):
+        return LEGACY_MODELS_DIR
+    return MODELS_DIR
+
+
+def load_models(folder=None):
+    """扫描模型目录下与槽位同名的 .obj。返回 ({slot: Mesh}, 提示文本)。
+
+    `folder` 省略时使用 `default_models_dir()`。
+    """
+    folder = folder or default_models_dir()
     got = {}
     notes = []
     for slot in MODEL_SLOTS:

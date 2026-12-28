@@ -13,7 +13,7 @@ import math
 import pygame
 
 from .camera import Camera
-from .config import (FOCAL, FOG_COLOR, FOG_END, FOG_START, HEIGHT, LIGHT,
+from conf.config import (FOCAL, FOG_COLOR, FOG_END, FOG_START, HEIGHT, LIGHT,
                      LIGHT2, NEAR, WIDTH)
 from .mathutil import clip_near, mix
 

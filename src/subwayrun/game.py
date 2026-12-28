@@ -11,14 +11,12 @@
 玩法规则一律不在本文件里实现，具体见 `simulation` / `collision` / `worldgen`。
 """
 
-import os
-
 import pygame
 
 from . import (advance, collision, effects, fonts, importer, inputmap, models,
                powerups, scene, simulation, storage, worldgen)
 from .audio import SoundBank
-from .config import BASE_DIR, FPS, HEIGHT, WIDTH
+from conf.config import FPS, HEIGHT, WIDTH
 from .hud import Hud
 from .log import get_logger, note
 from .renderer import Renderer
@@ -60,8 +58,7 @@ class Game:
         self.bg = scene.make_background()
         self.hud = Hud()
 
-        self.models, self.model_notes = models.load_models(
-            os.path.join(BASE_DIR, "models"))
+        self.models, self.model_notes = models.load_models()
         for text in self.model_notes:
             note("models", text)
 

@@ -1,12 +1,15 @@
 自定义 3D 模型导入
 ==================
 
-把 .obj 放进这个目录，文件名就是"槽位"，游戏启动时会自动替换对应的内建模型：
+本目录是模型的正式位置（src/asset/models/）。把 .obj 放进这个目录，
+文件名就是"槽位"，游戏启动时会自动替换对应的内建模型：
 
-    models/train.obj     替换列车（三种颜色的列车都会用它）
-    models/barrier.obj   替换矮栏（跳过去的那个）
-    models/bar.obj       替换横杆（要翻滚通过的那个门）
-    models/player.obj    替换玩家角色
+    train.obj     替换列车（三种颜色的列车都会用它）
+    barrier.obj   替换矮栏（跳过去的那个）
+    bar.obj       替换横杆（要翻滚通过的那个门）
+    player.obj    替换玩家角色
+
+兼容：旧版本把模型放在项目根目录的 models/ 下，这个目录不存在时仍会回落到那里。
 
 没有对应文件的槽位继续用游戏自带的低多边形模型，可以只替换一个。
 
@@ -47,10 +50,10 @@
 _example/ 里有两个例子：
 
 1. train.obj + train.mtl —— 52 面的列车。
-   想启用它，把这两个文件复制到 models/ 目录即可（文件名不用改）。
+   想启用它，把这两个文件复制到本目录即可（文件名不用改）。
 
 2. player_tannhauser.obj + player_tannhauser.mtl —— Q 版的待兼诗歌剧
    （《赛马娘》角色，按本项目的低多边形风格原创建模，不是拆包资源）。
-   复制到 models/ 并把 .obj 改名为 player.obj 即可替换玩家角色：
+   复制到本目录并把 .obj 改名为 player.obj 即可替换玩家角色：
        cp _example/player_tannhauser.obj ../player.obj
-   不想用了就删掉 models/player.obj，会回到内建的小人。
+   不想用了就删掉本目录下的 player.obj，会回到内建的小人。

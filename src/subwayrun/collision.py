@@ -10,7 +10,7 @@
 """
 
 from . import effects, powerups
-from .config import COMBO_TIMEOUT, RAMP_HALF, TRAIN_ROOF
+from conf.config import COMBO_TIMEOUT, RAMP_HALF, TRAIN_ROOF
 from .fonts import T
 from .mathutil import clamp
 
