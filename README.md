@@ -22,8 +22,10 @@
 ```bash
 pip install pygame      # 只依赖 pygame
 python subway_run_3d.py
-# 等价入口
-python -m subwayrun
+# 等价入口（src/ 布局，需先把 src 加入模块搜索路径）
+PYTHONPATH=src python -m subwayrun
+# 或者安装后直接用
+pip install -e . && subway-run-3d
 ```
 
 附加命令（都不改变默认启动行为）：
@@ -72,13 +74,13 @@ Windows / macOS / Linux 均可，Python 3.8+，1280×720 窗口，稳定 60 FPS�
 
 ## 技术实现
 
-代码按职责拆成 `subwayrun/` 包，`subway_run_3d.py` 保留为**启动入口与兼容层**
-（`import subway_run_3d` 仍能拿到全部旧符号，旧脚本不用改）。模块划分、接口与
-迁移说明见 [docs/架构重构方案.md](docs/架构重构方案.md)。
+代码按职责拆成 `src/subwayrun/` 包（src/ 布局），`subway_run_3d.py` 保留为**启动入口与兼容层**
+（自动把 `src/` 加入 `sys.path`；`import subway_run_3d` 仍能拿到全部旧符号，旧脚本不用改）。
+模块划分、接口与迁移说明见 [docs/架构重构方案.md](docs/架构重构方案.md)。
 
 ```
-subway_run_3d.py      兼容入口（启动 + 重导出）
-subwayrun/
+subway_run_3d.py      兼容入口（启动 + 重导出，自动挂载 src/）
+src/subwayrun/
   config.py errors.py log.py   常量、异常、日志
   mathutil.py terrain.py       工具与地形函数
   camera.py renderer.py        软件 3D 渲染核心
@@ -95,7 +97,7 @@ docs/ audit/          文档与证据
 pyproject.toml        打包元数据（可选安装）
 ```
 
-**1. 渲染管线**（`subwayrun/renderer.py` / `camera.py`）
+**1. 渲染管线**（`src/subwayrun/renderer.py` / `camera.py`）
 
 ```
 世界坐标

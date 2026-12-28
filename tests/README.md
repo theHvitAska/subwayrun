@@ -12,8 +12,9 @@ python -m unittest tests.test_core          # 单个模块（需在项目根目�
 
 ## 约定
 
-- 每个模块开头先 `import _support`：它把项目根加入 `sys.path`、把 SDL 驱动设为
+- 每个模块开头先 `import _support`：它把 `src/`（源码根）与项目根加入 `sys.path`、把 SDL 驱动设为
   `dummy`、并提供构造辅助（`new_world`、`place_player`、`freeze_spawns`、`seeded`）。
+- 源码采用 src/ 布局，测试通过 `_support` 挂载 `src/`，因此不需要安装或设置 `PYTHONPATH`。
 - 存档一律写临时目录（`SandboxGame` 重写 `_best_path()`），**不会污染 `~/.subway_run_3d.json`**。
 - 用例之间互不依赖：`World` 都是当场构造的，不共享游戏状态。
 

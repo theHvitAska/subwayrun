@@ -13,7 +13,12 @@ import os
 # ---------------------------------------------------------------------------
 # 基础常量
 # ---------------------------------------------------------------------------
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_PKG_DIR = os.path.dirname(os.path.abspath(__file__))
+_PARENT_DIR = os.path.dirname(_PKG_DIR)
+# src/ 布局下项目根目录是 src 的上一级；扁平布局（包直接放在仓库根）下就是包所在目录。
+# 两种布局都能正确定位 models/ 与其他项目级资源。
+BASE_DIR = (os.path.dirname(_PARENT_DIR)
+            if os.path.basename(_PARENT_DIR) == "src" else _PARENT_DIR)
 WIDTH, HEIGHT = 1280, 720
 FPS = 60
 
