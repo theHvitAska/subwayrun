@@ -15,12 +15,14 @@
 常用入口：
 
     from subwayrun import Game, main
-    python -m subwayrun
+    python -m subwayrun                # 启动游戏
+    python -m subwayrun --check        # 环境与不变量自检（不开窗口）
+    python -m subwayrun --version
 
 `import subway_run_3d` 仍然是等价入口（兼容层见 `subway_run_3d.py`）。
 """
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 __all__ = ["Game", "main", "__version__"]
 

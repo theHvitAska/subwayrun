@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subway-run-3d"
+version = "2.1.0"
+description = "3D 地铁跑酷复刻：纯 Python + pygame 手写软件 3D 渲染"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = ["pygame>=2.5"]
+
+[project.scripts]
+subway-run-3d = "subwayrun.cli:main"
+
+[tool.setuptools]
+# 显式声明：仓库里还有 tests/ tools/ docs/ 等顶层目录，不能交给自动发现
+packages = ["subwayrun"]

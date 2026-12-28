@@ -4,7 +4,8 @@
 
 重构后核心逻辑已经拆分到 `subwayrun/` 包，本文件保留两个职责：
 
-1. **启动入口不变**：`python subway_run_3d.py` 照旧能跑；
+1. **启动入口不变**：`python subway_run_3d.py` 照旧能跑
+   （另支持 `--check` 自检、`--version`、`--log-level`，不带参数时行为不变）；
 2. **导入接口不变**：`import subway_run_3d` 仍然能拿到重构前的全部公共符号
    （`Game`、`Renderer`、`Camera`、`Player`、`load_obj`、`track_y`、全部常量……），
    旧的脚本和测试无需修改。
@@ -69,7 +70,7 @@ _FALLBACK_MODULES = (
     "config", "errors", "log", "mathutil", "terrain", "camera", "renderer",
     "models", "fonts", "audio", "entities", "state", "storage", "worldgen",
     "advance", "powerups", "collision", "effects", "scene", "hud", "importer",
-    "inputmap", "services", "simulation", "game",
+    "inputmap", "services", "simulation", "game", "selfcheck", "cli",
 )
 
 
@@ -94,4 +95,6 @@ def __dir__():
 
 
 if __name__ == "__main__":
-    main()
+    from subwayrun.cli import main as _cli_main
+
+    raise SystemExit(_cli_main())
