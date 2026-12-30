@@ -32,12 +32,34 @@
 
 ## 版本
 
-| 文档版本 | git 标签 | 内容 |
+| 文档版本 | git 标签（提交） | 内容 |
 | --- | --- | --- |
 | v1.0 | `v1.0`（`0c51f89`） | 单文件实现 + 首批需求/测试文档 |
 | v2.0 | `v2.0`（`78327b1`） | 模块化重构（`subwayrun/` 包 + 兼容入口），行为逐帧一致 |
-| v2.1 | `v2.1` | 软件设计文档、`tests/` 自动化测试、命令行与自检 |
-| v2.2 | `v2.2` | src/ 布局：源码移入 `src/subwayrun/` |
-| v2.3 | `v2.3` | 目录职责化：`src/conf` 配置、`src/asset/models` 模型、`src/font` 可选字体 |
+| v2.1 | `v2.1`（`5b89b8b`） | 软件设计文档、`tests/` 自动化测试、命令行与自检 |
+| v2.2 | `v2.2`（`acd5dcc`） | src/ 布局：源码移入 `src/subwayrun/` |
+| v2.3 | `v2.3`（`737e4bf`） | 目录职责化：`src/conf` 配置、`src/asset/models` 模型、`src/font` 可选字体 |
 
 - 数值以 `src/conf/config.py` 为准
+
+## 分支与版本
+
+**分支策略**：每次较大的改动开一个特性分支 → 在分支上分次提交 → `--no-ff` 合并回 `main`
+（保留分支历史）→ 在**合并提交**上打带注释的版本标签。所以标签指向的是 `main` 上的合并提交，
+不是分支尖端。
+
+| 分支 | 分支尖端 | 对应版本（合并提交） | 引入内容 | 与 main 的关系 |
+| --- | --- | --- | --- | --- |
+| `main` | `737e4bf` | v1.0 `0c51f89`、v2.0 `78327b1`、v2.1 `5b89b8b`、v2.2 `acd5dcc`、v2.3 `737e4bf` | 全部成果 | 当前在用的分支 |
+| `feature/design-docs-and-tests` | `e0fabb3` | v2.1（合并于 `5b89b8b`） | 软件设计文档、`tests/` 测试套件、`cli` + `selfcheck`、打包元数据、文档版本管理 | 已完全并入；落后 main 7 个提交 |
+| `refactor/src-layout` | `75cd981` | v2.2（合并于 `acd5dcc`） | 源码移入 `src/subwayrun/`，入口/测试/工具自动挂载 `src/`，`BASE_DIR` 布局无关 | 已完全并入；落后 main 4 个提交 |
+| `refactor/conf-asset-font` | `79d96f9` | v2.3（合并于 `737e4bf`） | `src/` 拆成 `conf/`、`asset/models/`（兼容旧目录）、`font/`（可选内置字体 + 校验） | 已完全并入；落后 main 1 个提交，文件与 main 完全一致 |
+
+说明：
+
+- 三个特性分支**领先 main 0 个提交**（内容全部已并入），本地与远端各有一份；保留它们是为了
+  保留分支历史（验收项"有不同的 git 分支"）。可安全删除：`git branch -d <名>` 与
+  `git push origin --delete <名>`。
+- 切换到旧分支会改变工作区结构：例如 v2.1 分支上包在根目录 `subwayrun/`、模型在根目录 `models/`，
+  与当前的 `src/` 布局不同。要运行游戏请留在 `main`。
+- 常用命令：`git log --graph --oneline --all`（看分支图）、`git diff main <分支> --stat`（看差异）。

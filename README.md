@@ -16,6 +16,7 @@
 | [docs/架构重构方案.md](docs/架构重构方案.md) | 模块划分、对外接口、调用关系、错误处理、日志、兼容迁移与验证要点 |
 | [audit/REPORT.md](audit/REPORT.md) | 全项目排查与优化报告、前后截图证据 |
 | [tests/README.md](tests/README.md) | 自动化测试套件的运行方式、约定与覆盖范围 |
+| [docs/README.md](docs/README.md) | 文档索引、编号约定，以及分支与版本的对应关系 |
 
 ## 运行
 
